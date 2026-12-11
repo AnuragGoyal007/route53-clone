@@ -1,0 +1,66 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  background-color: #f2f3f3;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+#console-header {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+}
+
+.login-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: #f2f3f3;
+}
+
+.login-header {
+  background-color: #161e2d;
+  color: white;
+  padding: 18px 32px;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.login-content {
+  width: 100%;
+  max-width: 460px;
+  margin: 70px auto;
+  padding: 0 20px;
+}
+
+.login-footer {
+  text-align: center;
+  color: #687078;
+  font-size: 12px;
+  padding: 24px;
+  margin-top: auto;
+}
+
+.session-loading {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body {
+  font-family: "Amazon Ember", "Helvetica Neue", Arial, sans-serif;
+}
+
+.login-header,
+.login-footer {
+  font-family: inherit;
+}
