@@ -6,9 +6,10 @@ The application reproduces core hosted zone and DNS record management workflows 
 
 ## Live Demo
 
-- Frontend: To be updated after deployment
-- Backend API: To be updated after deployment
-- Swagger Documentation: To be updated after deployment
+- [Live Application — Vercel](https://route53-clone-xi-hazel.vercel.app/)
+- [Backend API — Railway](https://route53-clone-production-9f80bc94.up.railway.app)
+- [Swagger API Documentation](https://route53-clone-production-9f80bc94.up.railway.app/docs)
+- [GitHub Repository](https://github.com/AnuragGoyal007/route53-clone)
 
 ### Demo Credentials
 
@@ -78,7 +79,7 @@ This is an educational simulation and does not interact with real AWS infrastruc
 | Authentication | Cookie-based sessions |
 | Testing | Pytest, FastAPI TestClient |
 | Version Control | Git, GitHub |
-| Deployment | Vercel, Railway (planned) |
+| Deployment | Vercel (Frontend), Railway (Backend) |
 
 ## System Architecture
 
@@ -215,7 +216,7 @@ Interactive API documentation is available through FastAPI Swagger UI at `/docs`
 ### Clone the Repository
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
+git clone https://github.com/AnuragGoyal007/route53-clone.git
 cd route53-clone
 ```
 
@@ -288,6 +289,28 @@ Local development defaults to `http://127.0.0.1:8000` for the backend connection
 
 Production deployments should configure secure cookies and persistent database storage.
 
+## Production Deployment
+
+### Frontend — Vercel
+
+- Framework: Next.js
+- Root directory: `frontend/`
+- HTTPS-enabled public deployment
+- Backend communication through Next.js API rewrites
+- `BACKEND_URL`: `https://route53-clone-production-9f80bc94.up.railway.app`
+- [Frontend-to-backend health check](https://route53-clone-xi-hazel.vercel.app/api/health)
+
+### Backend — Railway
+
+- Framework: FastAPI
+- Root directory: `backend/`
+- Start command: `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Persistent storage configuration: mount a volume at `/data` and set `ROUTE53_DB_PATH=/data/route53.db`
+- Secure session cookies: set `COOKIE_SECURE=true` for HTTPS
+- [Backend health check](https://route53-clone-production-9f80bc94.up.railway.app/health)
+
+The frontend and backend are independently deployed from the same GitHub repository. The SQLite volume is required to retain data across backend redeployments. The public demo uses a shared account; use fictional data only.
+
 ## Testing
 
 ### Backend
@@ -321,18 +344,19 @@ npm run build
 - Atomic bulk deletion.
 - Secure cookies configurable for HTTPS deployments.
 
-The application uses a shared demo account for evaluation purposes and is not intended as a production-grade identity management system.
+The application uses a shared demo account for evaluation purposes and is not intended as a production-grade identity management system. Other demo users can modify shared data.
 
 ## Limitations
 
 - No actual DNS resolution or DNS propagation.
 - No connection to AWS APIs.
 - Simple routing policy only.
-- VPC associations and IAM functionality are simulated.
+- VPC associations and IAM functionality are outside the implemented scope.
 - Dashboard and other non-core sections are placeholders.
 - Search and pagination on the frontend operate on loaded collections.
 - UI is AWS-inspired rather than a guaranteed pixel-perfect reproduction.
 - BIND file import and keyboard shortcuts are not implemented.
+- The hosted demo is subject to hosting-plan resource limits and may experience cold starts or temporary unavailability.
 
 ## Author
 
