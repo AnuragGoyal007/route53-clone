@@ -13,6 +13,8 @@ import Button from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 
 import { authApi, ApiError, type User } from "@/lib/api";
+import { toggleThemeMode } from "@/lib/appearance";
+
 
 const navigationItems = [
     {
@@ -143,6 +145,29 @@ export default function ConsoleLayout({
 
     const activeHref = `/${section}`;
 
+    const isZoneDetails =
+        section === "hosted-zones" &&
+        pathname.split("/").filter(Boolean).length > 1;
+
+    const breadcrumbItems = [
+        {
+            text: "Route 53",
+            href: "/dashboard",
+        },
+        {
+            text: currentPage,
+            href: activeHref,
+        },
+        ...(isZoneDetails
+            ? [
+                {
+                    text: "Records",
+                    href: pathname,
+                },
+            ]
+            : []),
+    ];
+
     return (
         <>
             <header id="console-header">
@@ -159,11 +184,19 @@ export default function ConsoleLayout({
                             iconName: "user-profile",
                             items: [
                                 {
+                                    id: "theme",
+                                    text: "Toggle light/dark mode",
+                                },
+                                {
                                     id: "logout",
                                     text: "Sign out",
                                 },
                             ],
                             onItemClick: ({ detail }) => {
+                                if (detail.id === "theme") {
+                                    toggleThemeMode();
+                                }
+
                                 if (detail.id === "logout") {
                                     void handleLogout();
                                 }
@@ -206,16 +239,7 @@ export default function ConsoleLayout({
                 }
                 breadcrumbs={
                     <BreadcrumbGroup
-                        items={[
-                            {
-                                text: "Route 53",
-                                href: "/dashboard",
-                            },
-                            {
-                                text: currentPage,
-                                href: activeHref,
-                            },
-                        ]}
+                        items={breadcrumbItems}
                         onFollow={(event) => {
                             event.preventDefault();
                             router.push(event.detail.href);

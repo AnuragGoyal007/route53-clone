@@ -91,3 +91,9 @@ class DNSRecordResponse(BaseModel):
     is_protected: bool = False
 
     model_config = ConfigDict(from_attributes=True)
+
+class BulkRecordDelete(BaseModel):
+    record_ids: list[str] = Field(
+        min_length=1,
+        max_length=100
+    )

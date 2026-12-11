@@ -165,7 +165,14 @@ export default function RecordsPanel({
     const [success, setSuccess] = useState("");
     const [dialogError, setDialogError] = useState("");
 
-    const selectedRecord = selectedItems[0];
+    const selectedRecord =
+        selectedItems.length === 1
+            ? selectedItems[0]
+            : undefined;
+
+    const hasProtectedRecords = selectedItems.some(
+        (record) => record.is_protected
+    );
 
     // Load records from FastAPI
     const loadRecords = useCallback(async () => {
@@ -327,8 +334,8 @@ export default function RecordsPanel({
 
     function openDelete() {
         if (
-            !selectedRecord ||
-            selectedRecord.is_protected
+            selectedItems.length === 0 ||
+            hasProtectedRecords
         ) {
             return;
         }
@@ -432,17 +439,25 @@ export default function RecordsPanel({
 
     // Delete DNS record
     async function deleteRecord() {
-        if (!selectedRecord) return;
+        if (
+            selectedItems.length === 0 ||
+            hasProtectedRecords
+        ) {
+            return;
+        }
 
         setBusy(true);
         setDialogError("");
         setSuccess("");
 
         try {
-            await recordsApi.remove(selectedRecord.id);
+            const result = await recordsApi.bulkRemove(
+                zoneId,
+                selectedItems.map((record) => record.id)
+            );
 
             setSuccess(
-                `Record ${selectedRecord.name} (${selectedRecord.type}) was deleted successfully.`
+                `${result.deleted_count} DNS record(s) deleted successfully.`
             );
 
             setDialog(null);
@@ -495,7 +510,7 @@ export default function RecordsPanel({
                 loading={loading}
                 loadingText="Loading DNS records"
 
-                selectionType="single"
+                selectionType="multi"
                 selectedItems={selectedItems}
 
                 onSelectionChange={({ detail }) =>
@@ -553,13 +568,15 @@ export default function RecordsPanel({
 
                                 <Button
                                     disabled={
-                                        !selectedRecord ||
-                                        selectedRecord.is_protected ||
+                                        selectedItems.length === 0 ||
+                                        hasProtectedRecords ||
                                         busy
                                     }
                                     onClick={openDelete}
                                 >
-                                    Delete record
+                                    {selectedItems.length > 1
+                                        ? `Delete records (${selectedItems.length})`
+                                        : "Delete record"}
                                 </Button>
 
                                 <Button
@@ -899,7 +916,12 @@ export default function RecordsPanel({
             <Modal
                 visible={dialog === "delete"}
                 onDismiss={closeDialog}
-                header="Delete record"
+
+                header={
+                    selectedItems.length > 1
+                        ? "Delete records"
+                        : "Delete record"
+                }
 
                 footer={
                     <Box float="right">
@@ -918,6 +940,11 @@ export default function RecordsPanel({
                             <Button
                                 variant="primary"
                                 loading={busy}
+                                disabled={
+                                    hasProtectedRecords ||
+                                    selectedItems.length === 0 ||
+                                    busy
+                                }
                                 onClick={() => void deleteRecord()}
                             >
                                 Delete
@@ -940,9 +967,16 @@ export default function RecordsPanel({
 
                     <Box>
                         Are you sure you want to delete{" "}
-                        <strong>{selectedRecord?.name}</strong>
-                        {" "}({selectedRecord?.type})?
+                        {selectedItems.length} DNS record(s)?
                     </Box>
+
+                    <ul>
+                        {selectedItems.map((record) => (
+                            <li key={record.id}>
+                                {record.name} ({record.type})
+                            </li>
+                        ))}
+                    </ul>
 
                 </SpaceBetween>
             </Modal>

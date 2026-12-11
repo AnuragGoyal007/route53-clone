@@ -176,4 +176,21 @@ export const recordsApi = {
                 method: "DELETE",
             }
         ),
+
+    bulkRemove: (
+        zoneId: string,
+        recordIds: string[]
+    ) =>
+        apiRequest<{
+            message: string;
+            deleted_count: number;
+        }>(
+            `/zones/${zoneId}/records/bulk-delete`,
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    record_ids: recordIds,
+                }),
+            }
+        ),
 };

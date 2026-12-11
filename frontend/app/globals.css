@@ -64,3 +64,25 @@ body {
 .login-footer {
   font-family: inherit;
 }
+
+body[data-route53-theme="dark"] {
+  background-color: #0f141a;
+  color: #d1d5db;
+  color-scheme: dark;
+}
+
+body[data-route53-theme="dark"] .login-page {
+  background-color: #0f141a;
+}
+
+body[data-route53-theme="dark"] .login-footer {
+  color: #a7b1bd;
+}
+
+body[data-route53-theme="dark"] .session-loading {
+  background-color: #0f141a;
+}
+
+body[data-route53-theme="light"] {
+  color-scheme: light;
+}

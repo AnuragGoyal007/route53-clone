@@ -8,6 +8,8 @@ import {
 } from "react";
 
 import { useRouter } from "next/navigation";
+import { recordsApi } from "@/lib/api";
+import { downloadJson } from "@/lib/export";
 
 import Table, {
     type TableProps,
@@ -342,6 +344,47 @@ export default function HostedZonesPage() {
         }
     }
 
+    async function exportZones() {
+        setBusy(true);
+        setError("");
+        setSuccess("");
+
+        try {
+            const allZones = await zonesApi.list();
+
+            const exportedZones = await Promise.all(
+                allZones.map(async (zone) => ({
+                    ...zone,
+                    records: await recordsApi.list(zone.id),
+                }))
+            );
+
+            downloadJson("route53-hosted-zones.json", {
+                version: 1,
+                exported_at: new Date().toISOString(),
+                hosted_zones: exportedZones,
+            });
+
+            setSuccess("Hosted zones exported successfully.");
+        } catch (err) {
+            if (
+                err instanceof ApiError &&
+                err.status === 401
+            ) {
+                router.replace("/login");
+                return;
+            }
+
+            setError(
+                err instanceof Error
+                    ? err.message
+                    : "Export failed"
+            );
+        } finally {
+            setBusy(false);
+        }
+    }
+
     return (
         <SpaceBetween size="l">
 
@@ -461,6 +504,14 @@ export default function HostedZonesPage() {
                                 </Button>
 
                                 <Button
+                                    iconName="download"
+                                    disabled={busy || loading || zones.length === 0}
+                                    onClick={() => void exportZones()}
+                                >
+                                    Export JSON
+                                </Button>
+
+                                <Button
                                     variant="primary"
                                     onClick={openCreate}
                                     disabled={busy}
@@ -475,36 +526,47 @@ export default function HostedZonesPage() {
                 }
 
                 filter={
-                    <SpaceBetween size="xs">
-                        <TextFilter
-                            filteringText={search}
-                            filteringPlaceholder="Find hosted zones"
-                            filteringAriaLabel="Find hosted zones"
-                            countText={`${filteredZones.length} matches`}
-                            onChange={({ detail }) => {
-                                setSearch(detail.filteringText);
-                                setPage(1);
-                                setSelectedItems([]);
-                            }}
-                        />
+                    <div
+                        style={{
+                            display: "flex",
+                            gap: "12px",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                        }}
+                    >
+                        <div style={{ flex: "1 1 300px" }}>
+                            <TextFilter
+                                filteringText={search}
+                                filteringPlaceholder="Find hosted zones"
+                                filteringAriaLabel="Find hosted zones"
+                                countText={`${filteredZones.length} matches`}
+                                onChange={({ detail }) => {
+                                    setSearch(detail.filteringText);
+                                    setPage(1);
+                                    setSelectedItems([]);
+                                }}
+                            />
+                        </div>
 
-                        <Select
-                            selectedOption={
-                                typeOptions.find(
-                                    (option) => option.value === typeFilter
-                                ) || typeOptions[0]
-                            }
-                            options={typeOptions}
-                            ariaLabel="Filter by hosted zone type"
-                            onChange={({ detail }) => {
-                                setTypeFilter(
-                                    detail.selectedOption.value || "All"
-                                );
-                                setPage(1);
-                                setSelectedItems([]);
-                            }}
-                        />
-                    </SpaceBetween>
+                        <div style={{ width: "180px" }}>
+                            <Select
+                                selectedOption={
+                                    typeOptions.find(
+                                        (option) => option.value === typeFilter
+                                    ) || typeOptions[0]
+                                }
+                                options={typeOptions}
+                                ariaLabel="Filter by hosted zone type"
+                                onChange={({ detail }) => {
+                                    setTypeFilter(
+                                        detail.selectedOption.value || "All"
+                                    );
+                                    setPage(1);
+                                    setSelectedItems([]);
+                                }}
+                            />
+                        </div>
+                    </div>
                 }
 
                 pagination={

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import DNSRecord, HostedZone, User
+from ..schemas import BulkRecordDelete
 
 from ..schemas import (
     DNSRecordCreate,
@@ -547,6 +548,7 @@ def update_record(
 
 @router.delete("/records/{record_id}")
 def delete_record(
+
     record_id: str,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
@@ -575,4 +577,47 @@ def delete_record(
 
     return {
         "message": "DNS record deleted successfully"
+    }
+
+@router.post("/zones/{zone_id}/records/bulk-delete")
+def bulk_delete_records(
+    zone_id: str,
+    data: BulkRecordDelete,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user)
+):
+    zone = get_owned_zone(
+        zone_id,
+        user.id,
+        db
+    )
+
+    record_ids = list(dict.fromkeys(data.record_ids))
+
+    records = db.query(DNSRecord).filter(
+        DNSRecord.zone_id == zone.id,
+        DNSRecord.id.in_(record_ids)
+    ).all()
+
+    if len(records) != len(record_ids):
+        raise HTTPException(
+            status_code=404,
+            detail="One or more DNS records were not found"
+        )
+
+    for record in records:
+        if is_protected(record, zone):
+            raise HTTPException(
+                status_code=403,
+                detail="Selection contains protected records"
+            )
+
+    for record in records:
+        db.delete(record)
+
+    db.commit()
+
+    return {
+        "message": "DNS records deleted successfully",
+        "deleted_count": len(records)
     }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "@cloudscape-design/global-styles/index.css";
 import "./globals.css";
+import ThemeSetup from "@/components/ThemeSetup";
 
 export const metadata: Metadata = {
   title: "Route 53 | Management Console",
@@ -14,7 +15,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <ThemeSetup />
+        {children}
+      </body>
     </html>
   );
 }
