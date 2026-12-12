@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -5,12 +6,21 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .database import Base, engine
 from . import models
+from .migrate_record_identity import migrate
 from .routes import auth, zones, records
+
+logger = logging.getLogger("uvicorn.error")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    # create_all does not add missing indexes to an existing table.
+    try:
+        migrate(engine)
+    except ValueError as exc:
+        raise RuntimeError(f"DNS record identity migration failed: {exc}") from exc
+    logger.info("Verified DNS record identity index %s", models.record_identity_index.name)
     yield
 
 

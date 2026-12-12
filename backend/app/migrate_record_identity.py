@@ -1,15 +1,40 @@
 """Install the record identity index on an existing SQLite database."""
 
-from sqlalchemy import inspect
-
 from .database import DB_PATH, engine
 from .models import record_identity_index
+
+
+def _index_verified(connection):
+    # SQLite's metadata also exposes expression keys and per-column collations.
+    name = record_identity_index.name
+    definition = connection.exec_driver_sql(
+        'SELECT "unique", partial FROM pragma_index_list(\'dns_records\') '
+        'WHERE name = ? COLLATE NOCASE', (name,)
+    ).first()
+    if definition is None:
+        return False
+
+    keys = connection.exec_driver_sql(
+        'SELECT name, coll FROM pragma_index_xinfo(?) WHERE "key" = 1 ORDER BY seqno',
+        (name,)
+    ).all()
+    expected = [(column.name, "BINARY") for column in record_identity_index.columns]
+    if not definition.unique or definition.partial or keys != expected:
+        raise ValueError(
+            f"Unexpected index definition for {name}. Expected a non-partial unique "
+            "index on dns_records(zone_id, name, type) with BINARY collation. "
+            "Review the existing index before retrying."
+        )
+    return True
 
 
 def migrate(db_engine):
     with db_engine.begin() as connection:
         # Keep writers out between the duplicate check and index creation.
         connection.exec_driver_sql("BEGIN IMMEDIATE")
+        if _index_verified(connection):
+            return
+
         duplicate = connection.exec_driver_sql(
             "SELECT zone_id, name, type, COUNT(*) FROM dns_records "
             "GROUP BY zone_id, name, type HAVING COUNT(*) > 1 LIMIT 1"
@@ -21,16 +46,9 @@ def migrate(db_engine):
                 "Review the duplicates before retrying the migration."
             )
 
-        for index in inspect(connection).get_indexes("dns_records"):
-            if index["name"] == record_identity_index.name:
-                if (
-                    not index["unique"]
-                    or index["column_names"] != ["zone_id", "name", "type"]
-                    or index.get("dialect_options", {}).get("sqlite_where") is not None
-                ):
-                    raise ValueError(f"Unexpected index definition for {index['name']}.")
-                return
         record_identity_index.create(connection)
+        if not _index_verified(connection):
+            raise ValueError(f"Could not verify {record_identity_index.name} after creation.")
 
 
 if __name__ == "__main__":

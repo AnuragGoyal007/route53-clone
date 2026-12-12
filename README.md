@@ -304,7 +304,7 @@ python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --reload
 ```
 
-Startup creates missing tables automatically. Check [API health](http://127.0.0.1:8000/health) or open [Swagger UI](http://127.0.0.1:8000/docs).
+Startup creates missing tables and [verifies the DNS record identity index](#sqlite-startup-migration) before serving requests. Check [API health](http://127.0.0.1:8000/health) or open [Swagger UI](http://127.0.0.1:8000/docs).
 
 ### Frontend
 
@@ -415,8 +415,8 @@ The frontend suite exercises zone validation, record forms, edit state, filterin
 | Local verification | Result |
 | --- | --- |
 | Frontend | 26 passed, including six shortcut tests |
-| Backend | 45 passed |
-| Total | **71 passed** |
+| Backend | 54 passed, including nine startup migration cases |
+| Total | **80 passed** |
 | TypeScript, ESLint and production build | Passed |
 
 Browser keyboard interaction, focus restoration and final desktop, mobile and dark-mode visual checks remain pending. See the [capture checklist](docs/screenshots/README.md).
@@ -436,9 +436,22 @@ Railway start command
 python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT
 ```
 
-### Existing SQLite databases
+### SQLite startup migration
 
-New databases include the record identity index. For an older database, back it up before running `python -m app.migrate_record_identity` from `backend/` with the service's `ROUTE53_DB_PATH`. On Railway, the persistent volume must be mounted. The [migration](backend/app/migrate_record_identity.py) verifies an existing index or creates it. It can be rerun and stops before changing the schema if it finds a duplicate group.
+The [FastAPI lifespan](backend/app/main.py) runs the [identity migration](backend/app/migrate_record_identity.py) after table initialization and before accepting requests. No separate migration command is required. On Railway, keep the start command above. Do not run the migration in a pre-deployment command because the persistent volume is unavailable then.
+
+| Database state | Startup behavior |
+| --- | --- |
+| Fresh database | SQLAlchemy creates the tables and unique index. Startup verifies the index. |
+| Existing table without the index | SQLite reserves the writer lock, checks for duplicate `(zone_id, name, type)` groups, then creates and verifies the index if the check passes. |
+| Valid index already present | Startup verifies the definition and leaves the index in place. |
+| Duplicate records or incompatible index | Startup stops with an error. The migration never deletes, merges or rewrites rows or replaces an incompatible index. |
+
+**Before the first deployment**, take a restorable SQLite backup and confirm the existing database is on the mounted volume at `ROUTE53_DB_PATH=/data/route53.db`. An incorrect path can initialize an empty database. Schedule a quiet period because index creation can temporarily block other writers.
+
+**After startup**, look for `Verified DNS record identity index uq_dns_records_zone_name_type` in the backend logs. Check `/health` and compare known zones and record counts with the pre-deployment baseline. A successful health response alone cannot confirm that the correct volume was mounted.
+
+**If startup fails**, preserve the original database and inspect a backup copy. The duplicate check identifies the first conflicting group. For an index error, check that the named index is unique, covers all rows and uses `zone_id`, `name`, `type` in that order with BINARY collation. Review any corrective changes separately before restarting. Never reset the volume to clear a migration error.
 
 ## Security considerations
 
