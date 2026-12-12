@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { recordsApi } from "@/lib/api";
 import { downloadJson } from "@/lib/export";
 
+import ZoneDialog from "@/components/ZoneDialog";
 import Table, {
     type TableProps,
 } from "@cloudscape-design/components/table";
@@ -24,14 +25,8 @@ import Icon from "@cloudscape-design/components/icon";
 import { useCollection } from "@cloudscape-design/collection-hooks";
 import { zoneGuide } from "@/lib/navigation";
 import Pagination from "@cloudscape-design/components/pagination";
-import Modal from "@cloudscape-design/components/modal";
 import Box from "@cloudscape-design/components/box";
-import Input from "@cloudscape-design/components/input";
-import Textarea from "@cloudscape-design/components/textarea";
-import FormField from "@cloudscape-design/components/form-field";
-import RadioGroup from "@cloudscape-design/components/radio-group";
 import Flashbar from "@cloudscape-design/components/flashbar";
-import Alert from "@cloudscape-design/components/alert";
 import Link from "@cloudscape-design/components/link";
 
 import {
@@ -152,19 +147,8 @@ export default function HostedZonesPage() {
     const [preferences, setPreferences] = useState<Preferences>(loadPreferences);
     const [page, setPage] = useState(1);
 
-    const [dialog, setDialog] = useState<
-        "create" | "edit" | "delete" | null
-    >(null);
-
-    const [domainName, setDomainName] = useState("");
-    const [zoneType, setZoneType] =
-        useState<"Public" | "Private">("Public");
-    const [description, setDescription] = useState("");
-
-    const [confirmation, setConfirmation] = useState("");
-
+    const [dialog, setDialog] = useState<"edit" | "delete" | null>(null);
     const [error, setError] = useState("");
-    const [dialogError, setDialogError] = useState("");
     const [success, setSuccess] = useState("");
 
     const selectedZone = selectedItems[0];
@@ -254,116 +238,8 @@ export default function HostedZonesPage() {
         currentPage * pageSize
     );
 
-    // Open creation form
     function openCreate() {
-        setDomainName("");
-        setZoneType("Public");
-        setDescription("");
-        setDialogError("");
-        setDialog("create");
-    }
-
-    // Open editing form
-    function openEdit() {
-        if (!selectedZone) return;
-
-        setDomainName(selectedZone.domain_name);
-        setZoneType(selectedZone.zone_type);
-        setDescription(selectedZone.description);
-        setDialogError("");
-        setDialog("edit");
-    }
-
-    // Open delete confirmation
-    function openDelete() {
-        if (!selectedZone) return;
-
-        setConfirmation("");
-        setDialogError("");
-        setDialog("delete");
-    }
-
-    function closeDialog() {
-        if (busy) return;
-
-        setDialog(null);
-        setDialogError("");
-    }
-
-    function handleRequestError(err: unknown) {
-        if (err instanceof ApiError && err.status === 401) {
-            router.replace("/login");
-            return;
-        }
-
-        setDialogError(
-            err instanceof Error
-                ? err.message
-                : "Something went wrong"
-        );
-    }
-
-    // Create or update hosted zone
-    async function saveZone() {
-        setBusy(true);
-        setDialogError("");
-        setSuccess("");
-
-        try {
-            if (dialog === "create") {
-                const created = await zonesApi.create({
-                    domain_name: domainName.trim(),
-                    zone_type: zoneType,
-                    description,
-                });
-
-                setSuccess(
-                    `Hosted zone ${created.domain_name} was created successfully.`
-                );
-            } else if (dialog === "edit" && selectedZone) {
-                await zonesApi.update(selectedZone.id, {
-                    description,
-                });
-
-                setSuccess(
-                    `Hosted zone ${selectedZone.domain_name} was updated successfully.`
-                );
-            }
-
-            setDialog(null);
-            setPage(1);
-
-            await loadZones();
-        } catch (err) {
-            handleRequestError(err);
-        } finally {
-            setBusy(false);
-        }
-    }
-
-    // Delete hosted zone
-    async function deleteZone() {
-        if (!selectedZone) return;
-
-        setBusy(true);
-        setDialogError("");
-        setSuccess("");
-
-        try {
-            await zonesApi.remove(selectedZone.id);
-
-            setSuccess(
-                `Hosted zone ${selectedZone.domain_name} was deleted successfully.`
-            );
-
-            setDialog(null);
-
-            await loadZones();
-        } catch (err) {
-            handleRequestError(err);
-        } finally {
-            setBusy(false);
-        }
+        router.push("/hosted-zones/create");
     }
 
     async function exportZones() {
@@ -526,14 +402,14 @@ export default function HostedZonesPage() {
 
                                 <Button
                                     disabled={!selectedZone || busy}
-                                    onClick={openEdit}
+                                    onClick={() => setDialog("edit")}
                                 >
                                     Edit
                                 </Button>
 
                                 <Button
                                     disabled={!selectedZone || busy}
-                                    onClick={openDelete}
+                                    onClick={() => setDialog("delete")}
                                 >
                                     Delete
                                 </Button>
@@ -618,189 +494,18 @@ export default function HostedZonesPage() {
                 )}
             />
 
-            {/* Create and edit modal */}
-            <Modal
-                visible={
-                    dialog === "create" || dialog === "edit"
-                }
-                onDismiss={closeDialog}
-                size="large"
-                header={
-                    dialog === "edit"
-                        ? "Edit hosted zone"
-                        : "Create hosted zone"
-                }
-
-                footer={
-                    <Box float="right">
-                        <SpaceBetween
-                            direction="horizontal"
-                            size="xs"
-                        >
-                            <Button
-                                variant="link"
-                                onClick={closeDialog}
-                                disabled={busy}
-                            >
-                                Cancel
-                            </Button>
-
-                            <Button
-                                variant="primary"
-                                loading={busy}
-                                disabled={!domainName.trim()}
-                                onClick={() => void saveZone()}
-                            >
-                                {dialog === "edit"
-                                    ? "Save changes"
-                                    : "Create hosted zone"}
-                            </Button>
-                        </SpaceBetween>
-                    </Box>
-                }
-            >
-                <SpaceBetween size="l">
-
-                    {dialogError && (
-                        <Alert type="error">
-                            {dialogError}
-                        </Alert>
-                    )}
-
-                    <FormField
-                        label="Domain name"
-                        description="The domain for which you want to manage DNS records."
-                    >
-                        <Input
-                            value={domainName}
-                            disabled={dialog === "edit" || busy}
-                            placeholder="example.com"
-                            onChange={({ detail }) =>
-                                setDomainName(detail.value)
-                            }
-                        />
-                    </FormField>
-
-                    <FormField
-                        label="Description - optional"
-                        description="Enter a description for this hosted zone."
-                        constraintText="Maximum 256 characters."
-                    >
-                        <Textarea
-                            value={description}
-                            disabled={busy}
-                            rows={3}
-                            onChange={({ detail }) =>
-                                setDescription(
-                                    detail.value.slice(0, 256)
-                                )
-                            }
-                        />
-                    </FormField>
-
-                    <FormField label="Type">
-                        <RadioGroup
-                            value={zoneType}
-                            onChange={({ detail }) =>
-                                setZoneType(
-                                    detail.value as "Public" | "Private"
-                                )
-                            }
-                            items={[
-                                {
-                                    value: "Public",
-                                    label: "Public hosted zone",
-                                    description:
-                                        "Route traffic on the internet.",
-                                    disabled: dialog === "edit" || busy,
-                                },
-                                {
-                                    value: "Private",
-                                    label: "Private hosted zone",
-                                    description:
-                                        "Route traffic within a private network.",
-                                    disabled: dialog === "edit" || busy,
-                                },
-                            ]}
-                        />
-                    </FormField>
-
-                    {zoneType === "Private" && (
-                        <Alert type="info">
-                            VPC associations are simulated in this clone.
-                        </Alert>
-                    )}
-
-                </SpaceBetween>
-            </Modal>
-
-            {/* Delete confirmation modal */}
-            <Modal
-                visible={dialog === "delete"}
-                onDismiss={closeDialog}
-                header="Delete hosted zone"
-
-                footer={
-                    <Box float="right">
-                        <SpaceBetween
-                            direction="horizontal"
-                            size="xs"
-                        >
-                            <Button
-                                variant="link"
-                                onClick={closeDialog}
-                                disabled={busy}
-                            >
-                                Cancel
-                            </Button>
-
-                            <Button
-                                variant="primary"
-                                loading={busy}
-                                disabled={confirmation !== "delete"}
-                                onClick={() => void deleteZone()}
-                            >
-                                Delete
-                            </Button>
-                        </SpaceBetween>
-                    </Box>
-                }
-            >
-                <SpaceBetween size="l">
-
-                    <Alert type="warning">
-                        Deleting a hosted zone cannot be undone.
-                    </Alert>
-
-                    {dialogError && (
-                        <Alert type="error">
-                            {dialogError}
-                        </Alert>
-                    )}
-
-                    <Box>
-                        Are you sure you want to delete{" "}
-                        <strong>
-                            {selectedZone?.domain_name}
-                        </strong>
-                        ?
-                    </Box>
-
-                    <FormField
-                        label='To confirm deletion, enter "delete".'
-                    >
-                        <Input
-                            value={confirmation}
-                            disabled={busy}
-                            onChange={({ detail }) =>
-                                setConfirmation(detail.value)
-                            }
-                        />
-                    </FormField>
-
-                </SpaceBetween>
-            </Modal>
-
+            {dialog && selectedZone && (
+                <ZoneDialog
+                    action={dialog}
+                    zone={selectedZone}
+                    onDismiss={() => setDialog(null)}
+                    onComplete={updated => {
+                        setDialog(null);
+                        setSuccess(`Hosted zone ${selectedZone.domain_name} was ${updated ? "updated" : "deleted"} successfully.`);
+                        void loadZones();
+                    }}
+                />
+            )}
         </SpaceBetween>
     );
 }

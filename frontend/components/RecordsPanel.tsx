@@ -128,13 +128,13 @@ const columns: TableProps.ColumnDefinition<DNSRecord>[] = [
 interface RecordsPanelProps {
     zoneId: string;
     zoneName: string;
-    onCountChange: (count: number) => void;
+    onRecordsLoaded: (records: DNSRecord[]) => void;
 }
 
 export default function RecordsPanel({
     zoneId,
     zoneName,
-    onCountChange,
+    onRecordsLoaded,
 }: RecordsPanelProps) {
     const router = useRouter();
 
@@ -186,7 +186,7 @@ export default function RecordsPanel({
 
             setRecords(data);
             setSelectedItems([]);
-            onCountChange(data.length);
+            onRecordsLoaded(data);
         } catch (err) {
             if (err instanceof ApiError && err.status === 401) {
                 router.replace("/login");
@@ -201,7 +201,7 @@ export default function RecordsPanel({
         } finally {
             setLoading(false);
         }
-    }, [zoneId, router, onCountChange]);
+    }, [zoneId, router, onRecordsLoaded]);
 
     useEffect(() => {
         let active = true;
@@ -213,7 +213,7 @@ export default function RecordsPanel({
 
                 setRecords(data);
                 setSelectedItems([]);
-                onCountChange(data.length);
+                onRecordsLoaded(data);
             })
             .catch((err) => {
                 if (!active) return;
@@ -238,7 +238,7 @@ export default function RecordsPanel({
         return () => {
             active = false;
         };
-    }, [zoneId, router, onCountChange]);
+    }, [zoneId, router, onRecordsLoaded]);
 
     // Search, filter and sort records
     const filteredRecords = useMemo(() => {

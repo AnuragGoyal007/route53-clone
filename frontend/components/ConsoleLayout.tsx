@@ -17,6 +17,9 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 import { authApi, ApiError, type User } from "@/lib/api";
 import { navigationItems, pageNames } from "@/lib/navigation";
 
+type ZoneNotice = { path: string; message: string };
+export const ZoneNoticeContext = createContext<(notice: ZoneNotice) => void>(() => {});
+
 type ZoneLabel = { id: string; domain_name: string };
 export const ZoneLabelContext = createContext<(zone: ZoneLabel) => void>(() => {});
 
@@ -31,6 +34,12 @@ export default function ConsoleLayout({
     const [user, setUser] = useState<User | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
+    const [notice, setNotice] = useState<ZoneNotice | null>(null);
+    const [previousPath, setPreviousPath] = useState(pathname);
+    if (previousPath !== pathname) {
+        setPreviousPath(pathname);
+        if (notice?.path !== pathname) setNotice(null);
+    }
     const [zone, setZone] = useState<ZoneLabel | null>(null);
 
     useEffect(() => {
@@ -120,7 +129,9 @@ export default function ConsoleLayout({
         ...(isZoneDetails
             ? [
                 {
-                    text: zone?.id === pathname.split("/")[2] ? zone.domain_name : "Hosted zone",
+                    text: pathname === "/hosted-zones/create"
+                        ? "Create hosted zone"
+                        : zone?.id === pathname.split("/")[2] ? zone.domain_name : "Hosted zone",
                     href: pathname,
                 },
             ]
@@ -170,9 +181,17 @@ export default function ConsoleLayout({
                         >
                             {error}
                         </Alert>
+                    ) : notice?.path === pathname ? (
+                        <Alert type="success" dismissible onDismiss={() => setNotice(null)}>
+                            {notice.message}
+                        </Alert>
                     ) : undefined
                 }
-                content={<ZoneLabelContext.Provider value={setZone}>{children}</ZoneLabelContext.Provider>}
+                content={
+                    <ZoneNoticeContext.Provider value={setNotice}>
+                        <ZoneLabelContext.Provider value={setZone}>{children}</ZoneLabelContext.Provider>
+                    </ZoneNoticeContext.Provider>
+                }
                 ariaLabels={{
                     navigation: "Navigation",
                     navigationToggle: "Open navigation",
