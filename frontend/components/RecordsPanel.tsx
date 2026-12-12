@@ -2,11 +2,16 @@
 
 import {
     useCallback,
+    useContext,
+    useRef,
     useEffect,
     useMemo,
     useState,
 } from "react";
 
+import { createPortal } from "react-dom";
+import RecordForm from "./RecordForm";
+import { RecordEditorContext } from "./ConsoleLayout";
 import { useRouter } from "next/navigation";
 
 import Table, {
@@ -14,7 +19,7 @@ import Table, {
 } from "@cloudscape-design/components/table";
 
 import Header from "@cloudscape-design/components/header";
-import Button from "@cloudscape-design/components/button";
+import Button, { type ButtonProps } from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import PropertyFilter, { type PropertyFilterProps } from "@cloudscape-design/components/property-filter";
 import CollectionPreferences from "@cloudscape-design/components/collection-preferences";
@@ -28,12 +33,8 @@ import {
     properties, readPreferences, recordPage, recordSelection,
 } from "@/lib/recordTable";
 import Pagination from "@cloudscape-design/components/pagination";
-import Select from "@cloudscape-design/components/select";
 import Modal from "@cloudscape-design/components/modal";
 import Box from "@cloudscape-design/components/box";
-import Input from "@cloudscape-design/components/input";
-import Textarea from "@cloudscape-design/components/textarea";
-import FormField from "@cloudscape-design/components/form-field";
 import Flashbar from "@cloudscape-design/components/flashbar";
 import Alert from "@cloudscape-design/components/alert";
 import Container from "@cloudscape-design/components/container";
@@ -43,12 +44,11 @@ import {
     recordsApi,
     ApiError,
     type DNSRecord,
-    type RecordType,
 } from "@/lib/api";
 
-import { prepareRecord, recordTypes, valueExamples, ttlPresets } from "@/lib/recordForm";
+import { prepareRecord, recordTypes, type RecordDraft, type RecordErrors } from "@/lib/recordForm";
 import { zonePath } from "@/lib/hostedZone";
-import { editableRecordName, recordUpdateFromForm } from "@/lib/recordEditor";
+import { draftForRecord, hasDraftChanges, recordUpdateFromForm } from "@/lib/recordEditor";
 
 const emptyQuery: PropertyFilterProps.Query = { tokens: [], operation: "and" };
 
@@ -131,17 +131,7 @@ export default function RecordsPanel({
     const [sortField, setSortField] = useState("name");
     const [descending, setDescending] = useState(false);
 
-    const [dialog, setDialog] = useState<
-        "edit" | "delete" | null
-    >(null);
-
-    const [recordName, setRecordName] = useState("");
-    const [recordType, setRecordType] =
-        useState<RecordType>("A");
-
-    const [recordValues, setRecordValues] = useState("");
-    const [ttl, setTtl] = useState("300");
-
+    const [deleteOpen, setDeleteOpen] = useState(false);
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
     const [dialogError, setDialogError] = useState("");
@@ -228,34 +218,63 @@ export default function RecordsPanel({
         setSelectedItems([]);
     }
 
-    function filterRecords(next: PropertyFilterProps.Query) {
-        setQuery(next);
-        resetPage();
-    }
-
     function openCreate() {
         router.push(zonePath(zoneId) + "/create-record");
     }
 
-    // Edit record form
+    const { target, setClose } = useContext(RecordEditorContext);
+    const editButton = useRef<ButtonProps.Ref>(null);
+    const refreshButton = useRef<ButtonProps.Ref>(null);
+    const [editor, setEditor] = useState<{
+        record: DNSRecord; initial: RecordDraft; draft: RecordDraft;
+    } | null>(null);
+    const [errors, setErrors] = useState<RecordErrors>({});
+    const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+    const dirty = !!editor && hasDraftChanges(editor.initial, editor.draft);
+
     function openEdit() {
-        if (
-            !selectedRecord ||
-            selectedRecord.is_protected ||
-            selectedRecord.type === "SOA"
-        ) {
+        if (!selectedRecord || busy || editor) return;
+        const draft = draftForRecord(selectedRecord, zoneName);
+        if (!draft) return;
+        setErrors({});
+        setDialogError("");
+        setEditor({ record: selectedRecord, initial: draft, draft });
+    }
+
+    // Defer the entire table action so cancellation preserves the original selection.
+    const leaveEditor = useCallback((action: () => void) => {
+        if (busy) return;
+        if (dirty) {
+            setPendingAction(() => action);
             return;
         }
+        setEditor(null);
+        action();
+    }, [busy, dirty]);
 
-        setRecordName(editableRecordName(selectedRecord.name, zoneName));
-        setRecordType(selectedRecord.type);
-        setRecordValues(
-            selectedRecord.values.join("\n")
-        );
-        setTtl(String(selectedRecord.ttl));
-        setDialogError("");
-        setDialog("edit");
+    function filterRecords(next: PropertyFilterProps.Query) {
+        leaveEditor(() => {
+            setQuery(next);
+            resetPage();
+        });
     }
+
+    const cancelEdit = useCallback(() => {
+        leaveEditor(() => requestAnimationFrame(() => editButton.current?.focus()));
+    }, [leaveEditor]);
+
+    const editing = !!editor;
+    useEffect(() => {
+        if (!editing) return;
+        setClose(() => cancelEdit);
+        return () => setClose(null);
+    }, [editing, setClose, cancelEdit]);
+
+    useEffect(() => {
+        if (editing && !busy && Object.keys(errors).length) {
+            target?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+        }
+    }, [editing, busy, errors, target]);
 
     function openDelete() {
         if (
@@ -266,13 +285,13 @@ export default function RecordsPanel({
         }
 
         setDialogError("");
-        setDialog("delete");
+        setDeleteOpen(true);
     }
 
     function closeDialog() {
         if (busy) return;
 
-        setDialog(null);
+        setDeleteOpen(false);
         setDialogError("");
     }
 
@@ -290,31 +309,30 @@ export default function RecordsPanel({
     }
 
     async function saveRecord() {
-        if (dialog !== "edit" || !selectedRecord || selectedRecord.is_protected) return;
-        const { errors, payload } = prepareRecord({
-            name: recordName, type: recordType, values: recordValues, ttl,
-        });
-        const message = Object.values(errors)[0];
-        if (message) {
-            setDialogError(message);
-            return;
-        }
-
+        if (!editor || busy || pendingAction || editor.record.id !== selectedRecord?.id) return;
+        const { record, draft } = editor;
+        const { errors, payload } = prepareRecord(draft);
+        setErrors(errors);
         setDialogError("");
+        if (Object.keys(errors).length) return;
         setBusy(true);
         setSuccess("");
         try {
             const updated = await recordsApi.update(
-                selectedRecord.id,
-                recordUpdateFromForm(payload, selectedRecord.name, zoneName)
+                record.id,
+                recordUpdateFromForm(payload, record.name, zoneName)
             );
             setSuccess(`Record ${updated.name} (${updated.type}) was updated successfully.`);
-            setDialog(null);
-            setPage(1);
-
+            setEditor(null);
             await loadRecords();
+            requestAnimationFrame(() => refreshButton.current?.focus());
         } catch (err) {
-            handleRequestError(err);
+            if (err instanceof ApiError && err.status === 422) {
+                const field = /record name|zone apex|wildcard|hosted zone/i.test(err.message) ? "name" : "values";
+                setErrors({ [field]: err.message });
+            } else {
+                handleRequestError(err);
+            }
         } finally {
             setBusy(false);
         }
@@ -343,7 +361,7 @@ export default function RecordsPanel({
                 `${result.deleted_count} DNS record(s) deleted successfully.`
             );
 
-            setDialog(null);
+            setDeleteOpen(false);
 
             await loadRecords();
         } catch (err) {
@@ -373,7 +391,7 @@ export default function RecordsPanel({
 
                         ...(error
                             ? [{
-                                action: records.length ? <Button onClick={loadRecords} disabled={loading || busy}>Retry</Button> : undefined,
+                                action: records.length ? <Button onClick={loadRecords} disabled={loading || busy || editing}>Retry</Button> : undefined,
                                 type: "error" as const,
                                 content: error,
                                 dismissible: true,
@@ -414,7 +432,7 @@ export default function RecordsPanel({
                                 Reset all record table preferences to defaults on confirmation
                             </Checkbox>
                         )}
-                        onConfirm={({ detail }) => {
+                        onConfirm={({ detail }) => leaveEditor(() => {
                             const next = normalizePreferences(detail);
                             setPreferences(next);
                             resetPage();
@@ -423,7 +441,7 @@ export default function RecordsPanel({
                             } catch {
                                 setError("Preferences applied for this visit only.");
                             }
-                        }}
+                        })}
                     />
                 }
                 loadingText="Loading DNS records"
@@ -432,7 +450,7 @@ export default function RecordsPanel({
                 selectedItems={selectedItems}
 
                 onSelectionChange={({ detail }) =>
-                    setSelectedItems(detail.selectedItems)
+                    leaveEditor(() => setSelectedItems(detail.selectedItems))
                 }
 
                 ariaLabels={{
@@ -448,7 +466,7 @@ export default function RecordsPanel({
 
                 sortingDescending={descending}
 
-                onSortingChange={({ detail }) => {
+                onSortingChange={({ detail }) => leaveEditor(() => {
                     setSortField(
                         detail.sortingColumn.sortingField || "name"
                     );
@@ -456,7 +474,7 @@ export default function RecordsPanel({
                     setDescending(detail.isDescending ?? false);
                     setPage(1);
                     setSelectedItems([]);
-                }}
+                })}
 
                 header={
                     <Header
@@ -473,18 +491,20 @@ export default function RecordsPanel({
                                 <Button
                                     variant="icon"
                                     loading={loading}
+                                    ref={refreshButton}
                                     iconName="refresh"
                                     ariaLabel="Refresh records"
-                                    disabled={loading || busy}
+                                    disabled={loading || busy || editing}
                                     onClick={() => void loadRecords()}
                                 />
 
                                 <Button
                                     disabled={
-                                        !selectedRecord ||
+                                        editing || !selectedRecord || selectedRecord.type === "SOA" ||
                                         selectedRecord.is_protected ||
                                         busy
                                     }
+                                    ref={editButton}
                                     onClick={openEdit}
                                 >
                                     Edit record
@@ -496,7 +516,7 @@ export default function RecordsPanel({
                                         hasProtectedRecords ||
                                         busy
                                     }
-                                    onClick={openDelete}
+                                    onClick={() => leaveEditor(openDelete)}
                                 >
                                     {selectedItems.length > 1
                                         ? `Delete records (${selectedItems.length})`
@@ -516,7 +536,7 @@ export default function RecordsPanel({
                                 />
                                 <Button
                                     variant="primary"
-                                    onClick={openCreate}
+                                    onClick={() => leaveEditor(openCreate)}
                                     disabled={busy || loading}
                                 >
                                     Create record
@@ -542,10 +562,10 @@ export default function RecordsPanel({
                     <Pagination
                         currentPageIndex={currentPage}
                         pagesCount={pagesCount}
-                        onChange={({ detail }) => {
+                        onChange={({ detail }) => leaveEditor(() => {
                             setPage(detail.currentPageIndex);
                             setSelectedItems([]);
-                        }}
+                        })}
                     />
                 }
 
@@ -561,7 +581,7 @@ export default function RecordsPanel({
                             </Box>
 
                             {records.length === 0 ? (
-                                <Button onClick={openCreate}>
+                                <Button onClick={() => leaveEditor(openCreate)}>
                                     Create record
                                 </Button>
                             ) : (
@@ -649,159 +669,47 @@ export default function RecordsPanel({
                 </Container>
             )}
 
-            {/* Edit record modal */}
-            <Modal
-                visible={dialog === "edit"}
-                onDismiss={closeDialog}
-                size="large"
-                header="Edit record"
-                footer={
+            {editor && target && createPortal(
+                <SpaceBetween size="l">
+                    <RecordForm editing zoneName={zoneName} draft={editor.draft}
+                        disabled={busy} errors={errors}
+                        onChange={draft => {
+                            setEditor({ ...editor, draft });
+                            setErrors({});
+                            setDialogError("");
+                        }} />
+                    {dialogError && <Alert type="error">{dialogError}</Alert>}
                     <Box float="right">
-                        <SpaceBetween
-                            direction="horizontal"
-                            size="xs"
-                        >
-                            <Button
-                                variant="link"
-                                disabled={busy}
-                                onClick={closeDialog}
-                            >
-                                Cancel
-                            </Button>
-
-                            <Button
-                                variant="primary"
-                                loading={busy}
-                                disabled={!recordValues.trim()}
-                                onClick={() => void saveRecord()}
-                            >
-                                Save changes
+                        <SpaceBetween direction="horizontal" size="xs">
+                            <Button variant="link" disabled={busy} onClick={cancelEdit}>Cancel</Button>
+                            <Button variant="primary" loading={busy} disabled={busy} onClick={saveRecord}>
+                                Save
                             </Button>
                         </SpaceBetween>
                     </Box>
-                }
-            >
-                <SpaceBetween size="l">
+                </SpaceBetween>, target
+            )}
 
-                    {dialogError && (
-                        <Alert type="error">
-                            {dialogError}
-                        </Alert>
-                    )}
-
-                    <FormField
-                        label="Record name"
-                        description="Enter a subdomain or leave blank to create a record at the zone root."
-                        constraintText={
-                            recordName.trim()
-                                ? `Hosted zone: ${zoneName}`
-                                : `Record will be created for ${zoneName}`
-                        }
-                    >
-                        <Input
-                            value={recordName}
-                            disabled={busy}
-                            placeholder="www"
-                            onChange={({ detail }) =>
-                                setRecordName(detail.value)
-                            }
-                        />
-                    </FormField>
-
-                    <FormField
-                        label="Record type"
-                        description="Select the DNS record type."
-                    >
-                        <Select
-                            selectedOption={
-                                recordTypes.find(
-                                    (option) =>
-                                        option.value === recordType
-                                ) || recordTypes[0]
-                            }
-
-                            options={recordTypes}
-                            disabled={busy}
-
-                            onChange={({ detail }) =>
-                                setRecordType(
-                                    detail.selectedOption.value as RecordType
-                                )
-                            }
-                        />
-                    </FormField>
-
-                    <FormField
-                        label="Value"
-                        description="Enter one record value per line."
-                        constraintText={`Example: ${valueExamples[recordType]}`}
-                    >
-                        <Textarea
-                            value={recordValues}
-                            disabled={busy}
-                            rows={4}
-                            placeholder={valueExamples[recordType]}
-                            onChange={({ detail }) =>
-                                setRecordValues(detail.value)
-                            }
-                        />
-                    </FormField>
-
-                    <FormField
-                        label="TTL (seconds)"
-                        description="The amount of time DNS resolvers can cache this record."
-                    >
-                        <SpaceBetween size="xs">
-                            <Input
-                                type="number"
-                                value={ttl}
-                                disabled={busy}
-                                onChange={({ detail }) =>
-                                    setTtl(detail.value)
-                                }
-                            />
-
-                            <SpaceBetween
-                                direction="horizontal"
-                                size="xs"
-                            >
-                                {ttlPresets.map(({ seconds }) => (
-                                    <Button
-                                        key={seconds}
-                                        disabled={busy}
-                                        onClick={() =>
-                                            setTtl(String(seconds))
-                                        }
-                                    >
-                                        {seconds}
-                                    </Button>
-                                ))}
-                            </SpaceBetween>
+            <Modal visible={!!pendingAction} header="Discard unsaved changes?"
+                onDismiss={() => setPendingAction(null)}
+                footer={
+                    <Box float="right">
+                        <SpaceBetween direction="horizontal" size="xs">
+                            <Button variant="link" onClick={() => setPendingAction(null)}>Keep editing</Button>
+                            <Button variant="primary" onClick={() => {
+                                setPendingAction(null);
+                                setEditor(null);
+                                pendingAction?.();
+                            }}>Discard changes</Button>
                         </SpaceBetween>
-                    </FormField>
-
-                    <FormField label="Routing policy">
-                        <Select
-                            selectedOption={{
-                                label: "Simple routing",
-                                value: "Simple",
-                            }}
-                            options={[
-                                {
-                                    label: "Simple routing",
-                                    value: "Simple",
-                                },
-                            ]}
-                            disabled
-                        />
-                    </FormField>
-
-                </SpaceBetween>
+                    </Box>
+                }>
+                Your changes to {editor?.record.name} will be lost.
             </Modal>
 
             {/* Delete confirmation modal */}
             <Modal
-                visible={dialog === "delete"}
+                visible={deleteOpen}
                 onDismiss={closeDialog}
 
                 header={

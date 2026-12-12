@@ -3,6 +3,7 @@
 import { createContext, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
+import SplitPanel from "@cloudscape-design/components/split-panel";
 import AppLayout from "@cloudscape-design/components/app-layout";
 import GlobalNavigation from "./GlobalNavigation";
 import { I18nProvider } from "@cloudscape-design/components/i18n";
@@ -16,6 +17,12 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 
 import { authApi, ApiError, type User } from "@/lib/api";
 import { navigationItems, pageNames } from "@/lib/navigation";
+
+type EditorHost = {
+    target: HTMLDivElement | null;
+    setClose: React.Dispatch<React.SetStateAction<(() => void) | null>>;
+};
+export const RecordEditorContext = createContext<EditorHost>({ target: null, setClose: () => {} });
 
 type ZoneNotice = { path: string; message: string };
 export const ZoneNoticeContext = createContext<(notice: ZoneNotice) => void>(() => {});
@@ -31,6 +38,9 @@ export default function ConsoleLayout({
     const router = useRouter();
     const pathname = usePathname();
 
+    const [panelSize, setPanelSize] = useState(460);
+    const [target, setTarget] = useState<HTMLDivElement | null>(null);
+    const [closeEditor, setClose] = useState<(() => void) | null>(null);
     const [user, setUser] = useState<User | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -147,6 +157,17 @@ export default function ConsoleLayout({
                 headerSelector="#console-header"
                 navigationWidth={240}
                 toolsHide
+                splitPanelOpen={!!closeEditor}
+                splitPanelPreferences={{ position: "side" }}
+                splitPanelSize={panelSize}
+                onSplitPanelResize={({ detail }) => setPanelSize(detail.size)}
+                onSplitPanelToggle={({ detail }) => { if (!detail.open) closeEditor?.(); }}
+                splitPanel={closeEditor ? (
+                    <SplitPanel header="Edit record" closeBehavior="hide" hidePreferencesButton
+                        i18nStrings={{ closeButtonAriaLabel: "Close record editor" }}>
+                        <div ref={setTarget} />
+                    </SplitPanel>
+                ) : undefined}
                 contentType="table"
                 navigation={
                     <SideNavigation
@@ -191,7 +212,11 @@ export default function ConsoleLayout({
                 }
                 content={
                     <ZoneNoticeContext.Provider value={setNotice}>
-                        <ZoneLabelContext.Provider value={setZone}>{children}</ZoneLabelContext.Provider>
+                        <ZoneLabelContext.Provider value={setZone}>
+                            <RecordEditorContext.Provider value={{ target, setClose }}>
+                                {children}
+                            </RecordEditorContext.Provider>
+                        </ZoneLabelContext.Provider>
                     </ZoneNoticeContext.Provider>
                 }
                 ariaLabels={{

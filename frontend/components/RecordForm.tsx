@@ -12,6 +12,7 @@ import {
 } from "@/lib/recordForm";
 
 interface RecordFormProps {
+    editing?: boolean;
     zoneName: string;
     draft: RecordDraft;
     errors: RecordErrors;
@@ -22,18 +23,18 @@ interface RecordFormProps {
 const docs = "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/";
 const simple = { label: "Simple routing", value: "Simple" };
 
-export default function RecordForm({ zoneName, draft, errors, disabled, onChange }: RecordFormProps) {
+export default function RecordForm({ editing = false, zoneName, draft, errors, disabled, onChange }: RecordFormProps) {
     const suffix = recordSuffix(draft.name, zoneName);
     const example = valueExamples[draft.type];
 
     return (
         <SpaceBetween size="l">
-            <ColumnLayout columns={2}>
+            <ColumnLayout columns={editing ? 1 : 2}>
                 <FormField label="Record name" errorText={errors.name}
-                    constraintText="Leave blank to create a record at the zone root.">
+                    constraintText={editing ? "Leave blank for the zone root." : "Leave blank to create a record at the zone root."}>
                     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                         <div style={{ flex: "1 1 120px", minWidth: 0 }}>
-                            <Input value={draft.name} placeholder="www" disabled={disabled}
+                            <Input autoFocus={editing} value={draft.name} placeholder="www" disabled={disabled}
                                 onChange={({ detail }) => onChange({ ...draft, name: detail.value })} />
                         </div>
                         {suffix && <span style={{ overflowWrap: "anywhere" }}>{suffix}</span>}
@@ -55,7 +56,7 @@ export default function RecordForm({ zoneName, draft, errors, disabled, onChange
                 <Textarea rows={4} value={draft.values} placeholder={example} disabled={disabled}
                     onChange={({ detail }) => onChange({ ...draft, values: detail.value })} />
             </FormField>
-            <ColumnLayout columns={2}>
+            <ColumnLayout columns={editing ? 1 : 2}>
                 <FormField label="TTL (seconds)" errorText={errors.ttl}
                     description="How long DNS resolvers can cache this record.">
                     <SpaceBetween size="xs">
@@ -72,7 +73,7 @@ export default function RecordForm({ zoneName, draft, errors, disabled, onChange
                     </SpaceBetween>
                 </FormField>
                 <FormField label="Routing policy"
-                    description="This simulation supports simple, non-alias records."
+                    description={editing ? "Alias: No" : "This simulation supports simple, non-alias records."}
                     info={<Link variant="info" external href={docs + "routing-policy.html"}>Info</Link>}>
                     <Select selectedOption={simple} options={[simple]} disabled />
                 </FormField>
