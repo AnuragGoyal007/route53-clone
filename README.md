@@ -8,10 +8,6 @@ A full-stack DNS management simulator built with Next.js, Cloudscape and FastAPI
 
 [Open the console](https://route53-clone-xi-hazel.vercel.app/) · [Backend API](https://route53-clone-production-9f80bc94.up.railway.app) · [Swagger UI](https://route53-clone-production-9f80bc94.up.railway.app/docs) · [GitHub](https://github.com/AnuragGoyal007/route53-clone)
 
-> [!IMPORTANT]
-> **Deployment status** — The redesigned console, BIND import and keyboard shortcuts are available on GitHub’s [`bonus-features` branch](https://github.com/AnuragGoyal007/route53-clone/tree/bonus-features). The public demo and Swagger UI still run the earlier version. Follow the [local setup instructions](#local-installation) to try all five bonus features.
-<!-- After Phase 13, verify both deployments and replace the status note above. -->
-
 ## Demo credentials
 
 | Username | Password |
@@ -278,11 +274,11 @@ Record creation defaults to the zone root and a TTL of 300 seconds. The API acce
 Use Git, npm, Node.js and Python. The local checks used Node.js 24.18.0 and Python 3.15.3. Use a Node.js version with built-in TypeScript stripping for the frontend tests. The [frontend lockfile](frontend/package-lock.json) and [backend requirements](backend/requirements.txt) specify the dependencies.
 
 ```bash
-git clone --branch bonus-features https://github.com/AnuragGoyal007/route53-clone.git
+git clone --branch main https://github.com/AnuragGoyal007/route53-clone.git
 cd route53-clone
 ```
 
-If you already have the latest `bonus-features` checkout, skip the clone step and start from the repository root.
+If you already have the latest `main` checkout, skip the clone step and start from the repository root.
 
 ### Backend
 
@@ -423,7 +419,7 @@ Browser keyboard interaction, focus restoration and final desktop, mobile and da
 
 ## Production deployment architecture
 
-The frontend and backend deploy independently from the same repository. These settings describe the service layout. The [deployment status](#live-demo) identifies which features are published.
+The frontend and backend deploy independently from `main` in the same repository. See the [live demo](#live-demo) for the console, API and Swagger UI.
 
 | Service | Configuration |
 | --- | --- |
@@ -447,7 +443,9 @@ The [FastAPI lifespan](backend/app/main.py) runs the [identity migration](backen
 | Valid index already present | Startup verifies the definition and leaves the index in place. |
 | Duplicate records or incompatible index | Startup stops with an error. The migration never deletes, merges or rewrites rows or replaces an incompatible index. |
 
-**Before the first deployment**, take a restorable SQLite backup and confirm the existing database is on the mounted volume at `ROUTE53_DB_PATH=/data/route53.db`. An incorrect path can initialize an empty database. Schedule a quiet period because index creation can temporarily block other writers.
+**Production verification (12 December 2026)** — Railway confirmed the identity index at startup for commit `f72833b`. Both health endpoints returned HTTP 200, and the authenticated API matched the pre-deployment counts of four hosted zones and 18 DNS record sets.
+
+**Before deploying a migration**, take a restorable SQLite backup and confirm the existing database is on the mounted volume at `ROUTE53_DB_PATH=/data/route53.db`. An incorrect path can initialize an empty database. Schedule a quiet period because index creation can temporarily block other writers.
 
 **After startup**, look for `Verified DNS record identity index uq_dns_records_zone_name_type` in the backend logs. Check `/health` and compare known zones and record counts with the pre-deployment baseline. A successful health response alone cannot confirm that the correct volume was mounted.
 
