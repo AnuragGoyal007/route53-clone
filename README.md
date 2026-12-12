@@ -1,6 +1,6 @@
 # AWS Route 53 Clone
 
-A functional full-stack simulation of the AWS Route 53 Management Console, developed for the Arcfront Round 2 Software Engineering assignment.
+A full-stack clone of the AWS Route 53 console built with Next.js, FastAPI, and SQLite.
 
 The application reproduces core hosted zone and DNS record management workflows using persistent database storage and an AWS-inspired interface powered by Cloudscape Design System.
 
@@ -361,8 +361,6 @@ The application uses a shared demo account for evaluation purposes and is not in
 ## Author
 
 **Anurag Goyal**
-
-Developed as part of the Arcfront Round 2 Software Engineering assignment.
 
 ## Disclaimer
 
