@@ -1,0 +1,13 @@
+$ORIGIN example.com.
+$TTL 300
+
+www       IN A      192.0.2.10
+www       IN A      192.0.2.20
+ipv6      IN AAAA   2001:db8::1
+blog      IN CNAME  example.com.
+@         IN MX     10 mail.example.com.
+@         IN TXT    "v=spf1 -all"
+dev       IN NS     ns1.example.com.
+reverse   IN PTR    host.example.com.
+_sip._tcp IN SRV    10 5 5060 sip.example.com.
+@         IN CAA    0 issue "letsencrypt.org"

@@ -1,3 +1,5 @@
+import type { ImportPreview } from "./zoneImport";
+
 export interface User {
     id: number;
     username: string;
@@ -141,6 +143,16 @@ export interface DNSRecordCreate {
 export type DNSRecordUpdate = Partial<DNSRecordCreate>;
 
 export const recordsApi = {
+    previewImport: (zoneId: string, content: string) =>
+        apiRequest<ImportPreview>(`/zones/${zoneId}/records/import/preview`, {
+            method: "POST", body: JSON.stringify({ content }),
+        }),
+
+    importZone: (zoneId: string, content: string) =>
+        apiRequest<{ imported: number; skipped: number }>(`/zones/${zoneId}/records/import`, {
+            method: "POST", body: JSON.stringify({ content }),
+        }),
+
     list: (zoneId: string) =>
         apiRequest<DNSRecord[]>(
             `/zones/${zoneId}/records`

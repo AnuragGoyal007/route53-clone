@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { createPortal } from "react-dom";
+import RecordImport from "./RecordImport";
 import RecordForm from "./RecordForm";
 import { RecordEditorContext } from "./ConsoleLayout";
 import { useRouter } from "next/navigation";
@@ -132,6 +133,7 @@ export default function RecordsPanel({
     const [sortField, setSortField] = useState("name");
     const [descending, setDescending] = useState(false);
 
+    const [importOpen, setImportOpen] = useState(false);
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
@@ -537,6 +539,10 @@ export default function RecordsPanel({
                                         hosted_zones: [{ id: zoneId, domain_name: zoneName, records }],
                                     })}
                                 />
+                                <Button disabled={busy || loading || editing}
+                                    onClick={() => setImportOpen(true)}>
+                                    Import zone file
+                                </Button>
                                 <Button
                                     variant="primary"
                                     onClick={() => leaveEditor(openCreate)}
@@ -598,6 +604,16 @@ export default function RecordsPanel({
                     </Box>
                 )}
             />
+
+            {importOpen && (
+                <RecordImport zoneId={zoneId} zoneName={zoneName}
+                    onCancel={() => setImportOpen(false)}
+                    onImported={({ imported, skipped }) => {
+                        setImportOpen(false);
+                        setSuccess(`Imported ${imported} record set(s). Skipped ${skipped} protected set(s).`);
+                        void loadRecords();
+                    }} />
+            )}
 
             {/* Selected record information */}
             {selectedRecord && (
