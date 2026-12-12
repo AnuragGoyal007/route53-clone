@@ -37,6 +37,8 @@ import {
     type DNSRecordCreate,
 } from "@/lib/api";
 
+import { editableRecordName, recordUpdateFromForm } from "@/lib/recordEditor";
+
 const PAGE_SIZE = 10;
 
 const recordTypes = [
@@ -313,16 +315,7 @@ export default function RecordsPanel({
             return;
         }
 
-        const suffix = `.${zoneName}`;
-
-        const relativeName =
-            selectedRecord.name === zoneName
-                ? ""
-                : selectedRecord.name.endsWith(suffix)
-                    ? selectedRecord.name.slice(0, -suffix.length)
-                    : selectedRecord.name;
-
-        setRecordName(relativeName);
+        setRecordName(editableRecordName(selectedRecord.name, zoneName));
         setRecordType(selectedRecord.type);
         setRecordValues(
             selectedRecord.values.join("\n")
@@ -418,7 +411,7 @@ export default function RecordsPanel({
             ) {
                 const updated = await recordsApi.update(
                     selectedRecord.id,
-                    payload
+                    recordUpdateFromForm(payload, selectedRecord.name, zoneName)
                 );
 
                 setSuccess(
