@@ -97,3 +97,40 @@ class BulkRecordDelete(BaseModel):
         min_length=1,
         max_length=100
     )
+
+
+class ZoneFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(strict=True, min_length=1, max_length=262144)
+
+    @field_validator("content")
+    @classmethod
+    def validate_file(cls, value):
+        if len(value.encode("utf-8")) > 262144:
+            raise ValueError("Zone file exceeds 256 KiB")
+        if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffd]", value):
+            raise ValueError("Use a UTF-8 text file without binary characters")
+        return value
+
+
+class ImportRow(BaseModel):
+    line: int
+    name: str
+    type: str
+    ttl: int
+    values: list[str] = Field(default_factory=list)
+    skipped: bool = False
+    error: str | None = None
+
+
+class ImportPreview(BaseModel):
+    records: list[ImportRow] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    eligible: int = 0
+    skipped: int = 0
+
+
+class ImportResult(BaseModel):
+    imported: int
+    skipped: int

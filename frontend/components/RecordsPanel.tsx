@@ -2,11 +2,17 @@
 
 import {
     useCallback,
+    useContext,
+    useRef,
     useEffect,
     useMemo,
     useState,
 } from "react";
 
+import { createPortal } from "react-dom";
+import RecordImport from "./RecordImport";
+import RecordForm from "./RecordForm";
+import { RecordEditorContext } from "./ConsoleLayout";
 import { useRouter } from "next/navigation";
 
 import Table, {
@@ -14,16 +20,23 @@ import Table, {
 } from "@cloudscape-design/components/table";
 
 import Header from "@cloudscape-design/components/header";
-import Button from "@cloudscape-design/components/button";
+import Button, { type ButtonProps } from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import TextFilter from "@cloudscape-design/components/text-filter";
+import PropertyFilter, { type PropertyFilterProps } from "@cloudscape-design/components/property-filter";
+import CollectionPreferences from "@cloudscape-design/components/collection-preferences";
+import Checkbox from "@cloudscape-design/components/checkbox";
+import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
+import Icon from "@cloudscape-design/components/icon";
+import { useUnsavedChanges } from "./useUnsavedChanges";
+import { Info } from "@/components/ConsoleHelp";
+import { downloadJson } from "@/lib/export";
+import {
+    columnOptions, filterAndSort, normalizePreferences, pageSizes, preferenceKey,
+    properties, readPreferences, recordPage, recordSelection,
+} from "@/lib/recordTable";
 import Pagination from "@cloudscape-design/components/pagination";
-import Select from "@cloudscape-design/components/select";
 import Modal from "@cloudscape-design/components/modal";
 import Box from "@cloudscape-design/components/box";
-import Input from "@cloudscape-design/components/input";
-import Textarea from "@cloudscape-design/components/textarea";
-import FormField from "@cloudscape-design/components/form-field";
 import Flashbar from "@cloudscape-design/components/flashbar";
 import Alert from "@cloudscape-design/components/alert";
 import Container from "@cloudscape-design/components/container";
@@ -33,151 +46,103 @@ import {
     recordsApi,
     ApiError,
     type DNSRecord,
-    type RecordType,
-    type DNSRecordCreate,
 } from "@/lib/api";
 
-import { editableRecordName, recordUpdateFromForm } from "@/lib/recordEditor";
+import { prepareRecord, recordTypes, type RecordDraft, type RecordErrors } from "@/lib/recordForm";
+import { zonePath } from "@/lib/hostedZone";
+import { useTableShortcuts } from "./useKeyboardShortcuts";
+import { canEditRecord, draftForRecord, hasDraftChanges, recordUpdateFromForm } from "@/lib/recordEditor";
 
-const PAGE_SIZE = 10;
+const emptyQuery: PropertyFilterProps.Query = { tokens: [], operation: "and" };
 
-const recordTypes = [
-    { label: "A – IPv4 address", value: "A" },
-    { label: "AAAA – IPv6 address", value: "AAAA" },
-    { label: "CNAME – Canonical name", value: "CNAME" },
-    { label: "TXT – Text record", value: "TXT" },
-    { label: "MX – Mail exchange", value: "MX" },
-    { label: "NS – Name server", value: "NS" },
-    { label: "PTR – Pointer", value: "PTR" },
-    { label: "SRV – Service locator", value: "SRV" },
-    { label: "CAA – Certificate authority", value: "CAA" },
-];
+function recordColumns(wrap: boolean): TableProps.ColumnDefinition<DNSRecord>[] {
+    function copy(text: string, label: string) {
+        return (
+            <CopyToClipboard variant="inline" textToCopy={text} wrapText={wrap}
+                copyButtonAriaLabel={"Copy " + label} copySuccessText="Copied"
+                copyErrorText="Copy failed" popoverRenderWithPortal />
+        );
+    }
 
-const filterOptions = [
-    { label: "All record types", value: "All" },
-    ...recordTypes,
-    { label: "SOA – Start of authority", value: "SOA" },
-];
-
-const valueExamples: Record<RecordType, string> = {
-    A: "192.0.2.10",
-    AAAA: "2001:db8::1",
-    CNAME: "example.com.",
-    TXT: "v=spf1 -all",
-    MX: "10 mail.example.com.",
-    NS: "ns1.example.com.",
-    PTR: "host.example.com.",
-    SRV: "10 5 5060 sip.example.com.",
-    CAA: '0 issue "letsencrypt.org"',
-};
-
-const columns: TableProps.ColumnDefinition<DNSRecord>[] = [
-    {
-        id: "name",
-        header: "Record name",
-        cell: (item) => item.name,
-        sortingField: "name",
-        minWidth: 180,
-    },
-    {
-        id: "type",
-        header: "Type",
-        cell: (item) => item.type,
-        sortingField: "type",
-    },
-    {
-        id: "routing_policy",
-        header: "Routing policy",
-        cell: () => "Simple",
-    },
-    {
-        id: "alias",
-        header: "Alias",
-        cell: () => "No",
-    },
-    {
-        id: "values",
-        header: "Value/Route traffic to",
-        cell: (item) => (
-            <div style={{ overflowWrap: "anywhere" }}>
-                {item.values.map((value, index) => (
-                    <div key={index}>{value}</div>
-                ))}
-            </div>
-        ),
-        minWidth: 240,
-    },
-    {
-        id: "ttl",
-        header: "TTL (seconds)",
-        cell: (item) => item.ttl,
-        sortingField: "ttl",
-    },
-    {
-        id: "health_check",
-        header: "Health check ID",
-        cell: () => "-",
-    },
-    {
-        id: "evaluate_health",
-        header: "Evaluate target health",
-        cell: () => "No",
-    },
-];
+    const cells: Record<string, Omit<TableProps.ColumnDefinition<DNSRecord>, "header">> = {
+        name: {
+            sortingField: "name", minWidth: 195, width: 250,
+            cell: record => copy(record.name, "record name " + record.name),
+        },
+        type: {
+            sortingField: "type", minWidth: 104, width: 115,
+            cell: record => (
+                <SpaceBetween direction="horizontal" size="xxs">
+                    {record.type}
+                    {record.is_protected && (
+                        <span title="Protected system record" aria-label="Protected system record" role="img">
+                            <Icon name="lock-private" />
+                        </span>
+                    )}
+                </SpaceBetween>
+            ),
+        },
+        routing_policy: { width: 145, cell: () => "Simple" },
+        differentiator: { cell: () => "Not applicable" },
+        alias: { width: 80, minWidth: 75, cell: () => "No" },
+        values: {
+            minWidth: 235, sortingField: "values",
+            cell: record => (
+                <div style={{ overflowWrap: "anywhere" }}>
+                    {record.values.map((value, index) => (
+                        <div key={index}>{copy(value, "value " + (index + 1) + " for " + record.name)}</div>
+                    ))}
+                </div>
+            ),
+        },
+        ttl: {
+            sortingField: "ttl", width: 155,
+            cell: record => <Box textAlign="right">{record.ttl}</Box>,
+        },
+        health_check: { cell: () => "Not applicable" },
+        evaluate_health: { cell: () => "Not applicable" },
+        id: { sortingField: "id", cell: record => copy(record.id, "record ID") },
+    };
+    return columnOptions.map(({ id, label }) => ({ ...cells[id], id, header: label }));
+}
 
 interface RecordsPanelProps {
     zoneId: string;
     zoneName: string;
-    onCountChange: (count: number) => void;
+    onRecordsLoaded: (records: DNSRecord[]) => void;
 }
 
 export default function RecordsPanel({
     zoneId,
     zoneName,
-    onCountChange,
+    onRecordsLoaded,
 }: RecordsPanelProps) {
     const router = useRouter();
 
     const [records, setRecords] = useState<DNSRecord[]>([]);
-    const [selectedItems, setSelectedItems] =
+    const [selection, setSelectedItems] =
         useState<DNSRecord[]>([]);
 
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
 
-    const [search, setSearch] = useState("");
-    const [typeFilter, setTypeFilter] = useState("All");
+    const [query, setQuery] = useState(emptyQuery);
+    const [preferences, setPreferences] = useState(readPreferences);
+    const columns = useMemo(() => recordColumns(preferences.wrapLines), [preferences.wrapLines]);
     const [page, setPage] = useState(1);
 
     const [sortField, setSortField] = useState("name");
     const [descending, setDescending] = useState(false);
 
-    const [dialog, setDialog] = useState<
-        "create" | "edit" | "delete" | null
-    >(null);
-
-    const [recordName, setRecordName] = useState("");
-    const [recordType, setRecordType] =
-        useState<RecordType>("A");
-
-    const [recordValues, setRecordValues] = useState("");
-    const [ttl, setTtl] = useState("300");
-
+    const [importOpen, setImportOpen] = useState(false);
+    const [deleteOpen, setDeleteOpen] = useState(false);
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
     const [dialogError, setDialogError] = useState("");
 
-    const selectedRecord =
-        selectedItems.length === 1
-            ? selectedItems[0]
-            : undefined;
-
-    const hasProtectedRecords = selectedItems.some(
-        (record) => record.is_protected
-    );
-
     // Load records from FastAPI
     const loadRecords = useCallback(async () => {
+        setSelectedItems([]);
         setLoading(true);
         setError("");
 
@@ -186,7 +151,7 @@ export default function RecordsPanel({
 
             setRecords(data);
             setSelectedItems([]);
-            onCountChange(data.length);
+            onRecordsLoaded(data);
         } catch (err) {
             if (err instanceof ApiError && err.status === 401) {
                 router.replace("/login");
@@ -201,7 +166,7 @@ export default function RecordsPanel({
         } finally {
             setLoading(false);
         }
-    }, [zoneId, router, onCountChange]);
+    }, [zoneId, router, onRecordsLoaded]);
 
     useEffect(() => {
         let active = true;
@@ -213,7 +178,7 @@ export default function RecordsPanel({
 
                 setRecords(data);
                 setSelectedItems([]);
-                onCountChange(data.length);
+                onRecordsLoaded(data);
             })
             .catch((err) => {
                 if (!active) return;
@@ -238,92 +203,95 @@ export default function RecordsPanel({
         return () => {
             active = false;
         };
-    }, [zoneId, router, onCountChange]);
+    }, [zoneId, router, onRecordsLoaded]);
 
-    // Search, filter and sort records
-    const filteredRecords = useMemo(() => {
-        const query = search.trim().toLowerCase();
-
-        const result = records.filter((record) => {
-            const matchesSearch =
-                record.name.toLowerCase().includes(query) ||
-                record.type.toLowerCase().includes(query) ||
-                record.values.some((value) =>
-                    value.toLowerCase().includes(query)
-                );
-
-            const matchesType =
-                typeFilter === "All" ||
-                record.type === typeFilter;
-
-            return matchesSearch && matchesType;
-        });
-
-        result.sort((a, b) => {
-            const key = sortField as keyof DNSRecord;
-
-            const first = a[key];
-            const second = b[key];
-
-            const comparison =
-                typeof first === "number" &&
-                    typeof second === "number"
-                    ? first - second
-                    : String(first).localeCompare(String(second));
-
-            return descending ? -comparison : comparison;
-        });
-
-        return result;
-    }, [
-        records,
-        search,
-        typeFilter,
-        sortField,
-        descending,
-    ]);
-
-    const pagesCount = Math.max(
-        1,
-        Math.ceil(filteredRecords.length / PAGE_SIZE)
+    const filteredRecords = useMemo(
+        () => filterAndSort(records, query, sortField, descending),
+        [records, query, sortField, descending]
     );
+    const { visibleRecords, currentPage, pagesCount } = recordPage(filteredRecords, page, preferences.pageSize);
+    const { selectedItems, selectedRecord, hasProtectedRecords } = recordSelection(visibleRecords, selection);
+    const filteringOptions = useMemo(() => [
+        ...[...recordTypes.map(type => type.value), "SOA"].map(value => ({ propertyKey: "type", value })),
+        ...Array.from(new Set(records.map(record => record.name)), value => ({ propertyKey: "name", value })),
+        ...Array.from(new Set(records.map(record => record.ttl)), ttl => ({ propertyKey: "ttl", value: String(ttl) })),
+    ], [records]);
 
-    const currentPage = Math.min(page, pagesCount);
-
-    const visibleRecords = filteredRecords.slice(
-        (currentPage - 1) * PAGE_SIZE,
-        currentPage * PAGE_SIZE
-    );
-
-    // Create record form
-    function openCreate() {
-        setRecordName("");
-        setRecordType("A");
-        setRecordValues("");
-        setTtl("300");
-        setDialogError("");
-        setDialog("create");
+    function resetPage() {
+        setPage(1);
+        setSelectedItems([]);
     }
 
-    // Edit record form
+    function openCreate() {
+        router.push(zonePath(zoneId) + "/create-record");
+    }
+
+    const { target, setClose } = useContext(RecordEditorContext);
+    const editButton = useRef<ButtonProps.Ref>(null);
+    const refreshButton = useRef<ButtonProps.Ref>(null);
+    const [editor, setEditor] = useState<{
+        record: DNSRecord; initial: RecordDraft; draft: RecordDraft;
+    } | null>(null);
+    const [errors, setErrors] = useState<RecordErrors>({});
+    const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
+    const dirty = !!editor && hasDraftChanges(editor.initial, editor.draft);
+
+    useUnsavedChanges(dirty && !busy);
+
     function openEdit() {
-        if (
-            !selectedRecord ||
-            selectedRecord.is_protected ||
-            selectedRecord.type === "SOA"
-        ) {
+        if (!selectedRecord || busy || editor) return;
+        const draft = draftForRecord(selectedRecord, zoneName);
+        if (!draft) return;
+        setErrors({});
+        setDialogError("");
+        setEditor({ record: selectedRecord, initial: draft, draft });
+    }
+
+    // Defer the entire table action so cancellation preserves the original selection.
+    const leaveEditor = useCallback((action: () => void) => {
+        if (busy) return;
+        if (dirty) {
+            setPendingAction(() => action);
             return;
         }
+        setEditor(null);
+        action();
+    }, [busy, dirty, setPendingAction, setEditor]);
 
-        setRecordName(editableRecordName(selectedRecord.name, zoneName));
-        setRecordType(selectedRecord.type);
-        setRecordValues(
-            selectedRecord.values.join("\n")
-        );
-        setTtl(String(selectedRecord.ttl));
-        setDialogError("");
-        setDialog("edit");
+    function filterRecords(next: PropertyFilterProps.Query) {
+        leaveEditor(() => {
+            setQuery(next);
+            resetPage();
+        });
     }
+
+    const cancelEdit = useCallback(() => {
+        leaveEditor(() => requestAnimationFrame(() => editButton.current?.focus()));
+    }, [leaveEditor]);
+
+    const editing = !!editor;
+    const filterRef = useRef<PropertyFilterProps.Ref>(null);
+    const canEdit = !editing && !loading && !busy && canEditRecord(selectedRecord);
+    useTableShortcuts({
+        busy: busy || loading || deleteOpen || importOpen || !!pendingAction,
+        create: openCreate,
+        edit: canEdit ? openEdit : undefined,
+        refresh: loadRecords,
+        search: () => filterRef.current?.focus(),
+        closeEditor: editing ? cancelEdit : undefined,
+    });
+
+    useEffect(() => {
+        if (!editing) return;
+        setClose(() => cancelEdit);
+        return () => setClose(null);
+    }, [editing, setClose, cancelEdit]);
+
+    useEffect(() => {
+        if (editing && !busy && Object.keys(errors).length) {
+            target?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+        }
+    }, [editing, busy, errors, target]);
 
     function openDelete() {
         if (
@@ -334,13 +302,13 @@ export default function RecordsPanel({
         }
 
         setDialogError("");
-        setDialog("delete");
+        setDeleteOpen(true);
     }
 
     function closeDialog() {
         if (busy) return;
 
-        setDialog(null);
+        setDeleteOpen(false);
         setDialogError("");
     }
 
@@ -357,74 +325,31 @@ export default function RecordsPanel({
         );
     }
 
-    // Create or update a DNS record
     async function saveRecord() {
+        if (!editor || busy || pendingAction || editor.record.id !== selectedRecord?.id) return;
+        const { record, draft } = editor;
+        const { errors, payload } = prepareRecord(draft);
+        setErrors(errors);
         setDialogError("");
-
-        const values = recordValues
-            .split(/\r?\n/)
-            .map((value) => value.trim())
-            .filter(Boolean);
-
-        const ttlValue = Number(ttl);
-
-        if (values.length === 0) {
-            setDialogError("Enter at least one record value.");
-            return;
-        }
-
-        if (
-            !ttl.trim() ||
-            !Number.isInteger(ttlValue) ||
-            ttlValue < 0 ||
-            ttlValue > 2147483647
-        ) {
-            setDialogError(
-                "TTL must be a whole number between 0 and 2147483647."
-            );
-            return;
-        }
-
-        const payload: DNSRecordCreate = {
-            name: recordName.trim(),
-            type: recordType,
-            values,
-            ttl: ttlValue,
-        };
-
+        if (Object.keys(errors).length) return;
         setBusy(true);
         setSuccess("");
-
         try {
-            if (dialog === "create") {
-                const created = await recordsApi.create(
-                    zoneId,
-                    payload
-                );
-
-                setSuccess(
-                    `Record ${created.name} (${created.type}) was created successfully.`
-                );
-            } else if (
-                dialog === "edit" &&
-                selectedRecord
-            ) {
-                const updated = await recordsApi.update(
-                    selectedRecord.id,
-                    recordUpdateFromForm(payload, selectedRecord.name, zoneName)
-                );
-
-                setSuccess(
-                    `Record ${updated.name} (${updated.type}) was updated successfully.`
-                );
-            }
-
-            setDialog(null);
-            setPage(1);
-
+            const updated = await recordsApi.update(
+                record.id,
+                recordUpdateFromForm(payload, record.name, zoneName)
+            );
+            setSuccess(`Record ${updated.name} (${updated.type}) was updated successfully.`);
+            setEditor(null);
             await loadRecords();
+            requestAnimationFrame(() => refreshButton.current?.focus());
         } catch (err) {
-            handleRequestError(err);
+            if (err instanceof ApiError && err.status === 422) {
+                const field = /record name|zone apex|wildcard|hosted zone/i.test(err.message) ? "name" : "values";
+                setErrors({ [field]: err.message });
+            } else {
+                handleRequestError(err);
+            }
         } finally {
             setBusy(false);
         }
@@ -453,7 +378,7 @@ export default function RecordsPanel({
                 `${result.deleted_count} DNS record(s) deleted successfully.`
             );
 
-            setDialog(null);
+            setDeleteOpen(false);
 
             await loadRecords();
         } catch (err) {
@@ -483,6 +408,7 @@ export default function RecordsPanel({
 
                         ...(error
                             ? [{
+                                action: records.length ? <Button onClick={loadRecords} disabled={loading || busy || editing}>Retry</Button> : undefined,
                                 type: "error" as const,
                                 content: error,
                                 dismissible: true,
@@ -495,23 +421,58 @@ export default function RecordsPanel({
                 />
             )}
 
+            {hasProtectedRecords && selectedItems.length > 1 && (
+                <Alert type="info">Deselect protected NS and SOA records to delete the other selected records.</Alert>
+            )}
             {/* Records table */}
             <Table
                 items={visibleRecords}
                 columnDefinitions={columns}
                 trackBy="id"
-                loading={loading}
+                resizableColumns
+                columnDisplay={preferences.contentDisplay}
+                contentDensity={preferences.contentDensity}
+                wrapLines={preferences.wrapLines}
+                loading={loading && !records.length}
+                isItemDisabled={() => loading || busy}
+                preferences={
+                    <CollectionPreferences
+                        preferences={{ ...preferences, custom: false }}
+                        pageSizePreference={{
+                            options: pageSizes.map(value => ({ value, label: value + " records" })),
+                        }}
+                        contentDisplayPreference={{ options: columnOptions }}
+                        contentDensityPreference={{}}
+                        wrapLinesPreference={{}}
+                        customPreference={(reset, setReset) => (
+                            <Checkbox checked={Boolean(reset)} onChange={({ detail }) => setReset(detail.checked)}>
+                                Reset all record table preferences to defaults on confirmation
+                            </Checkbox>
+                        )}
+                        onConfirm={({ detail }) => leaveEditor(() => {
+                            const next = normalizePreferences(detail);
+                            setPreferences(next);
+                            resetPage();
+                            try {
+                                localStorage.setItem(preferenceKey, JSON.stringify(next));
+                            } catch {
+                                setError("Preferences applied for this visit only.");
+                            }
+                        })}
+                    />
+                }
                 loadingText="Loading DNS records"
 
                 selectionType="multi"
                 selectedItems={selectedItems}
 
                 onSelectionChange={({ detail }) =>
-                    setSelectedItems(detail.selectedItems)
+                    leaveEditor(() => setSelectedItems(detail.selectedItems))
                 }
 
                 ariaLabels={{
                     selectionGroupLabel: "DNS record selection",
+                    allItemsSelectionLabel: () => "Select all records on this page",
                     itemSelectionLabel: (_, item) =>
                         `Select ${item.name} ${item.type}`,
                 }}
@@ -522,7 +483,7 @@ export default function RecordsPanel({
 
                 sortingDescending={descending}
 
-                onSortingChange={({ detail }) => {
+                onSortingChange={({ detail }) => leaveEditor(() => {
                     setSortField(
                         detail.sortingColumn.sortingField || "name"
                     );
@@ -530,30 +491,33 @@ export default function RecordsPanel({
                     setDescending(detail.isDescending ?? false);
                     setPage(1);
                     setSelectedItems([]);
-                }}
+                })}
 
                 header={
                     <Header
                         variant="h2"
-                        counter={`(${records.length})`}
+                        counter={selectedItems.length
+                            ? `(${selectedItems.length} selected of ${records.length})`
+                            : `(${records.length})`}
+                        info={<Info topic="types" />}
                         actions={
                             <SpaceBetween
                                 direction="horizontal"
                                 size="xs"
                             >
                                 <Button
+                                    variant="icon"
+                                    loading={loading}
+                                    ref={refreshButton}
                                     iconName="refresh"
                                     ariaLabel="Refresh records"
-                                    disabled={loading || busy}
+                                    disabled={loading || busy || editing}
                                     onClick={() => void loadRecords()}
                                 />
 
                                 <Button
-                                    disabled={
-                                        !selectedRecord ||
-                                        selectedRecord.is_protected ||
-                                        busy
-                                    }
+                                    disabled={!canEdit}
+                                    ref={editButton}
                                     onClick={openEdit}
                                 >
                                     Edit record
@@ -565,7 +529,7 @@ export default function RecordsPanel({
                                         hasProtectedRecords ||
                                         busy
                                     }
-                                    onClick={openDelete}
+                                    onClick={() => leaveEditor(openDelete)}
                                 >
                                     {selectedItems.length > 1
                                         ? `Delete records (${selectedItems.length})`
@@ -573,9 +537,24 @@ export default function RecordsPanel({
                                 </Button>
 
                                 <Button
+                                    variant="icon"
+                                    iconName="download"
+                                    ariaLabel="Export all records in this hosted zone as JSON"
+                                    disabled={busy || loading || !records.length}
+                                    onClick={() => downloadJson(zoneName + ".json", {
+                                        version: 1,
+                                        exported_at: new Date().toISOString(),
+                                        hosted_zones: [{ id: zoneId, domain_name: zoneName, records }],
+                                    })}
+                                />
+                                <Button disabled={busy || loading || editing}
+                                    onClick={() => setImportOpen(true)}>
+                                    Import zone file
+                                </Button>
+                                <Button
                                     variant="primary"
-                                    onClick={openCreate}
-                                    disabled={busy}
+                                    onClick={() => leaveEditor(openCreate)}
+                                    disabled={busy || loading}
                                 >
                                     Create record
                                 </Button>
@@ -587,63 +566,30 @@ export default function RecordsPanel({
                 }
 
                 filter={
-                    <div
-                        style={{
-                            display: "flex",
-                            gap: "12px",
-                            flexWrap: "wrap",
-                            alignItems: "center",
-                        }}
-                    >
-                        <div style={{ flex: "1 1 250px" }}>
-                            <TextFilter
-                                filteringText={search}
-                                filteringPlaceholder="Find records"
-                                filteringAriaLabel="Find records"
-                                countText={`${filteredRecords.length} matches`}
-                                onChange={({ detail }) => {
-                                    setSearch(detail.filteringText);
-                                    setPage(1);
-                                    setSelectedItems([]);
-                                }}
-                            />
-                        </div>
-
-                        <div style={{ width: "210px" }}>
-                            <Select
-                                selectedOption={
-                                    filterOptions.find(
-                                        (option) =>
-                                            option.value === typeFilter
-                                    ) || filterOptions[0]
-                                }
-                                options={filterOptions}
-                                ariaLabel="Filter by record type"
-                                onChange={({ detail }) => {
-                                    setTypeFilter(
-                                        detail.selectedOption.value || "All"
-                                    );
-
-                                    setPage(1);
-                                    setSelectedItems([]);
-                                }}
-                            />
-                        </div>
-                    </div>
+                    <PropertyFilter
+                        ref={filterRef}
+                        query={query}
+                        filteringProperties={properties}
+                        filteringOptions={filteringOptions}
+                        filteringPlaceholder="Find records by property or value"
+                        countText={filteredRecords.length === 1 ? "1 match" : filteredRecords.length + " matches"}
+                        onChange={({ detail }) => filterRecords(detail)}
+                    />
                 }
-
                 pagination={
                     <Pagination
                         currentPageIndex={currentPage}
                         pagesCount={pagesCount}
-                        onChange={({ detail }) => {
+                        onChange={({ detail }) => leaveEditor(() => {
                             setPage(detail.currentPageIndex);
                             setSelectedItems([]);
-                        }}
+                        })}
                     />
                 }
 
-                empty={
+                empty={error && !records.length ? (
+                    <Box textAlign="center"><Button onClick={loadRecords}>Retry loading records</Button></Box>
+                ) : (
                     <Box textAlign="center" padding="l">
                         <SpaceBetween size="m">
                             <Box variant="strong">
@@ -653,24 +599,30 @@ export default function RecordsPanel({
                             </Box>
 
                             {records.length === 0 ? (
-                                <Button onClick={openCreate}>
+                                <Button onClick={() => leaveEditor(openCreate)}>
                                     Create record
                                 </Button>
                             ) : (
                                 <Button
-                                    onClick={() => {
-                                        setSearch("");
-                                        setTypeFilter("All");
-                                        setPage(1);
-                                    }}
+                                    onClick={() => filterRecords(emptyQuery)}
                                 >
                                     Clear filters
                                 </Button>
                             )}
                         </SpaceBetween>
                     </Box>
-                }
+                )}
             />
+
+            {importOpen && (
+                <RecordImport zoneId={zoneId} zoneName={zoneName}
+                    onCancel={() => setImportOpen(false)}
+                    onImported={({ imported, skipped }) => {
+                        setImportOpen(false);
+                        setSuccess(`Imported ${imported} record set(s). Skipped ${skipped} protected set(s).`);
+                        void loadRecords();
+                    }} />
+            )}
 
             {/* Selected record information */}
             {selectedRecord && (
@@ -685,8 +637,8 @@ export default function RecordsPanel({
                         {selectedRecord.is_protected && (
                             <Alert type="info">
                                 This is an automatically generated
-                                system record. Editing and deletion
-                                are disabled in this clone.
+                                system record. Editing and deletion are disabled.{" "}
+                                <Info topic="protected" />
                             </Alert>
                         )}
 
@@ -695,7 +647,7 @@ export default function RecordsPanel({
                                 <Box variant="awsui-key-label">
                                     Record name
                                 </Box>
-                                {selectedRecord.name}
+                                <div style={{ overflowWrap: "anywhere" }}>{selectedRecord.name}</div>
                             </div>
 
                             <div>
@@ -745,169 +697,47 @@ export default function RecordsPanel({
                 </Container>
             )}
 
-            {/* Create and edit record modal */}
-            <Modal
-                visible={
-                    dialog === "create" ||
-                    dialog === "edit"
-                }
-                onDismiss={closeDialog}
-                size="large"
-                header={
-                    dialog === "edit"
-                        ? "Edit record"
-                        : "Quick create record"
-                }
-
-                footer={
+            {editor && target && createPortal(
+                <SpaceBetween size="l">
+                    <RecordForm editing zoneName={zoneName} draft={editor.draft}
+                        disabled={busy} errors={errors}
+                        onChange={draft => {
+                            setEditor({ ...editor, draft });
+                            setErrors({});
+                            setDialogError("");
+                        }} />
+                    {dialogError && <Alert type="error">{dialogError}</Alert>}
                     <Box float="right">
-                        <SpaceBetween
-                            direction="horizontal"
-                            size="xs"
-                        >
-                            <Button
-                                variant="link"
-                                disabled={busy}
-                                onClick={closeDialog}
-                            >
-                                Cancel
-                            </Button>
-
-                            <Button
-                                variant="primary"
-                                loading={busy}
-                                disabled={!recordValues.trim()}
-                                onClick={() => void saveRecord()}
-                            >
-                                {dialog === "edit"
-                                    ? "Save changes"
-                                    : "Create records"}
+                        <SpaceBetween direction="horizontal" size="xs">
+                            <Button variant="link" disabled={busy} onClick={cancelEdit}>Cancel</Button>
+                            <Button variant="primary" loading={busy} disabled={busy} onClick={saveRecord}>
+                                Save
                             </Button>
                         </SpaceBetween>
                     </Box>
-                }
-            >
-                <SpaceBetween size="l">
+                </SpaceBetween>, target
+            )}
 
-                    {dialogError && (
-                        <Alert type="error">
-                            {dialogError}
-                        </Alert>
-                    )}
-
-                    <FormField
-                        label="Record name"
-                        description="Enter a subdomain or leave blank to create a record at the zone root."
-                        constraintText={
-                            recordName.trim()
-                                ? `Hosted zone: ${zoneName}`
-                                : `Record will be created for ${zoneName}`
-                        }
-                    >
-                        <Input
-                            value={recordName}
-                            disabled={busy}
-                            placeholder="www"
-                            onChange={({ detail }) =>
-                                setRecordName(detail.value)
-                            }
-                        />
-                    </FormField>
-
-                    <FormField
-                        label="Record type"
-                        description="Select the DNS record type."
-                    >
-                        <Select
-                            selectedOption={
-                                recordTypes.find(
-                                    (option) =>
-                                        option.value === recordType
-                                ) || recordTypes[0]
-                            }
-
-                            options={recordTypes}
-                            disabled={busy}
-
-                            onChange={({ detail }) =>
-                                setRecordType(
-                                    detail.selectedOption.value as RecordType
-                                )
-                            }
-                        />
-                    </FormField>
-
-                    <FormField
-                        label="Value"
-                        description="Enter one record value per line."
-                        constraintText={`Example: ${valueExamples[recordType]}`}
-                    >
-                        <Textarea
-                            value={recordValues}
-                            disabled={busy}
-                            rows={4}
-                            placeholder={valueExamples[recordType]}
-                            onChange={({ detail }) =>
-                                setRecordValues(detail.value)
-                            }
-                        />
-                    </FormField>
-
-                    <FormField
-                        label="TTL (seconds)"
-                        description="The amount of time DNS resolvers can cache this record."
-                    >
-                        <SpaceBetween size="xs">
-                            <Input
-                                type="number"
-                                value={ttl}
-                                disabled={busy}
-                                onChange={({ detail }) =>
-                                    setTtl(detail.value)
-                                }
-                            />
-
-                            <SpaceBetween
-                                direction="horizontal"
-                                size="xs"
-                            >
-                                {[60, 300, 3600, 86400].map((seconds) => (
-                                    <Button
-                                        key={seconds}
-                                        disabled={busy}
-                                        onClick={() =>
-                                            setTtl(String(seconds))
-                                        }
-                                    >
-                                        {seconds}
-                                    </Button>
-                                ))}
-                            </SpaceBetween>
+            <Modal visible={!!pendingAction} header="Discard unsaved changes?"
+                onDismiss={() => setPendingAction(null)}
+                footer={
+                    <Box float="right">
+                        <SpaceBetween direction="horizontal" size="xs">
+                            <Button variant="link" onClick={() => setPendingAction(null)}>Keep editing</Button>
+                            <Button variant="primary" onClick={() => {
+                                setPendingAction(null);
+                                setEditor(null);
+                                pendingAction?.();
+                            }}>Discard changes</Button>
                         </SpaceBetween>
-                    </FormField>
-
-                    <FormField label="Routing policy">
-                        <Select
-                            selectedOption={{
-                                label: "Simple routing",
-                                value: "Simple",
-                            }}
-                            options={[
-                                {
-                                    label: "Simple routing",
-                                    value: "Simple",
-                                },
-                            ]}
-                            disabled
-                        />
-                    </FormField>
-
-                </SpaceBetween>
+                    </Box>
+                }>
+                Your changes to {editor?.record.name} will be lost.
             </Modal>
 
             {/* Delete confirmation modal */}
             <Modal
-                visible={dialog === "delete"}
+                visible={deleteOpen}
                 onDismiss={closeDialog}
 
                 header={

@@ -4,8 +4,7 @@ import "./globals.css";
 import ThemeSetup from "@/components/ThemeSetup";
 
 export const metadata: Metadata = {
-  title: "Route 53 | Management Console",
-  description: "AWS Route 53 Clone",
+  description: "Educational DNS management simulation. Unaffiliated with AWS.",
 };
 
 export default function RootLayout({

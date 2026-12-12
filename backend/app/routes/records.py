@@ -1,5 +1,6 @@
 import ipaddress
 import re
+from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import String, cast, or_
@@ -8,9 +9,9 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import DNSRecord, HostedZone, User
-from ..schemas import BulkRecordDelete
-
+from ..zone_import import parse_zone
 from ..schemas import (
+    BulkRecordDelete, ZoneFile, ImportPreview, ImportResult,
     DNSRecordCreate,
     DNSRecordUpdate,
     DNSRecordResponse
@@ -295,14 +296,6 @@ def validate_conflicts(
     exclude_id=None
 ):
 
-    if (
-        record_type == "CNAME"
-        and name == zone.domain_name
-    ):
-        validation_error(
-            "CNAME records cannot be created at the zone apex"
-        )
-
     query = db.query(DNSRecord).filter(
         DNSRecord.zone_id == zone.id,
         DNSRecord.name == name
@@ -313,11 +306,17 @@ def validate_conflicts(
             DNSRecord.id != exclude_id
         )
 
-    existing_records = query.all()
+    validate_types(zone, name, record_type, [record.type for record in query.all()])
 
-    for record in existing_records:
 
-        if record.type == record_type:
+def validate_types(zone, name, record_type, existing_types):
+    if record_type == "CNAME" and name == zone.domain_name:
+        validation_error("CNAME records cannot be created at the zone apex")
+    if record_type == "NS" and name.startswith("*."):
+        validation_error("Wildcard NS records are not supported")
+
+    for other in existing_types:
+        if other == record_type:
             raise HTTPException(
                 status_code=409,
                 detail=DUPLICATE_RECORD_MESSAGE
@@ -325,7 +324,7 @@ def validate_conflicts(
 
         if (
             record_type == "CNAME"
-            or record.type == "CNAME"
+            or other == "CNAME"
         ):
             raise HTTPException(
                 status_code=409,
@@ -420,11 +419,6 @@ def create_record(
         data.type,
         data.values
     )
-
-    if data.type == "NS" and name.startswith("*."):
-        validation_error(
-            "Wildcard NS records are not supported"
-        )
 
     validate_conflicts(
         db,
@@ -530,11 +524,6 @@ def update_record(
         updates.get("values", record.values)
     )
 
-    if record_type == "NS" and name.startswith("*."):
-        validation_error(
-            "Wildcard NS records are not supported"
-        )
-
     ttl = updates.get("ttl", record.ttl)
 
     validate_conflicts(
@@ -635,3 +624,75 @@ def bulk_delete_records(
         "message": "DNS records deleted successfully",
         "deleted_count": len(records)
     }
+
+
+def check_import(zone, content, db):
+    preview = parse_zone(content, zone.domain_name)
+    existing = defaultdict(set)
+    incoming = defaultdict(set)
+    for row in preview.records:
+        incoming[row.name].add(row.type)
+    if incoming:
+        pairs = db.query(DNSRecord.name, DNSRecord.type).filter(
+            DNSRecord.zone_id == zone.id, DNSRecord.name.in_(incoming.keys())
+        )
+        for name, kind in pairs:
+            existing[name].add(kind)
+
+    for row in preview.records:
+        if is_protected(row, zone):
+            row.skipped = True
+            preview.skipped += 1
+            if row.error:
+                preview.warnings.append(f"Protected {row.type}: {row.error}")
+                row.error = None
+            continue
+        if not row.error:
+            try:
+                row.name = normalize_name(row.name + ".", zone.domain_name)
+                row.values = validate_values(row.type, row.values)
+                validate_types(zone, row.name, row.type, existing[row.name])
+                validate_types(zone, row.name, row.type, incoming[row.name] - {row.type})
+            except HTTPException as exc:
+                row.error = exc.detail
+        if row.error:
+            preview.errors.append(f"Line {row.line} ({row.name} {row.type}): {row.error}")
+        else:
+            preview.eligible += 1
+
+    if preview.skipped:
+        preview.warnings.append("Protected root NS and SOA sets are skipped and remain unchanged.")
+    if not preview.eligible and not preview.errors:
+        preview.errors.append("No eligible records to import")
+    return preview
+
+
+@router.post("/zones/{zone_id}/records/import/preview", response_model=ImportPreview)
+def preview_import(zone_id: str, data: ZoneFile, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user)):
+    zone = get_owned_zone(zone_id, user.id, db)
+    return check_import(zone, data.content, db)
+
+
+@router.post("/zones/{zone_id}/records/import", response_model=ImportResult, status_code=201)
+def import_records(zone_id: str, data: ZoneFile, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user)):
+    zone = get_owned_zone(zone_id, user.id, db)
+    try:
+        # Reserve SQLite's writer before checking the current database contents.
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        preview = check_import(zone, data.content, db)
+        if preview.errors:
+            raise HTTPException(status_code=422, detail=preview.errors[0])
+        db.add_all([
+            DNSRecord(zone_id=zone.id, name=row.name, type=row.type,
+                      values=row.values, ttl=row.ttl)
+            for row in preview.records if not row.skipped
+        ])
+        commit_record(db)
+    except Exception:
+        db.rollback()
+        raise
+    return ImportResult(imported=preview.eligible, skipped=preview.skipped)

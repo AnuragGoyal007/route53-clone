@@ -1,13 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { RecordEditorContext, ZoneNoticeContext, ZoneLabelContext } from "@/components/ConsoleLayout";
+import { useContext, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
 import Header from "@cloudscape-design/components/header";
-import Container from "@cloudscape-design/components/container";
+import ContentLayout from "@cloudscape-design/components/content-layout";
+import ExpandableSection from "@cloudscape-design/components/expandable-section";
+import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
+import KeyValuePairs from "@cloudscape-design/components/key-value-pairs";
+import { DraftContext } from "@/components/useUnsavedChanges";
+import { Info } from "@/components/ConsoleHelp";
+import Tabs from "@cloudscape-design/components/tabs";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import ColumnLayout from "@cloudscape-design/components/column-layout";
-import Box from "@cloudscape-design/components/box";
+import ZoneDialog from "@/components/ZoneDialog";
 import Spinner from "@cloudscape-design/components/spinner";
 import Alert from "@cloudscape-design/components/alert";
 import Button from "@cloudscape-design/components/button";
@@ -16,36 +22,44 @@ import RecordsPanel from "@/components/RecordsPanel";
 import {
     zonesApi,
     ApiError,
+    type DNSRecord,
     type HostedZone,
 } from "@/lib/api";
 
 export default function HostedZoneDetailsPage() {
     const { zoneId } = useParams<{ zoneId: string }>();
+    return <ZoneDetails key={zoneId} zoneId={zoneId} />;
+}
+
+function ZoneDetails({ zoneId }: { zoneId: string }) {
+    const notify = useContext(ZoneNoticeContext);
+    const setZoneLabel = useContext(ZoneLabelContext);
     const router = useRouter();
+    const { target } = useContext(RecordEditorContext);
+    const { leave } = useContext(DraftContext);
+    const [tab, setTab] = useState("records");
 
     const [zone, setZone] = useState<HostedZone | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const handleRecordCountChange = useCallback(
-        (count: number) => {
-            setZone((previous) =>
-                previous
-                    ? {
-                        ...previous,
-                        record_count: count,
-                    }
-                    : previous
-            );
-        },
-        []
-    );
+    const [dialog, setDialog] = useState<"edit" | "delete" | null>(null);
+    const [nameservers, setNameservers] = useState<string[] | null>(null);
+    const domain = zone?.domain_name;
+
+    const syncRecords = useCallback((records: DNSRecord[]) => {
+        const apex = records.find(record => record.type === "NS" && record.name === domain);
+        setNameservers(apex?.values ?? []);
+        setZone(previous => previous && { ...previous, record_count: records.length });
+    }, [domain]);
 
     useEffect(() => {
         let active = true;
 
         zonesApi.get(zoneId)
             .then((data) => {
-                if (active) setZone(data);
+                if (!active) return;
+                setZone(data);
+                setZoneLabel(data);
             })
             .catch((err) => {
                 if (!active) return;
@@ -68,10 +82,10 @@ export default function HostedZoneDetailsPage() {
         return () => {
             active = false;
         };
-    }, [zoneId, router]);
+    }, [zoneId, router, setZoneLabel]);
 
     if (loading) {
-        return <Spinner size="large" />;
+        return <span role="status"><Spinner /> Loading hosted zone…</span>;
     }
 
     if (error || !zone) {
@@ -81,6 +95,7 @@ export default function HostedZoneDetailsPage() {
                     {error || "Hosted zone not found"}
                 </Alert>
 
+                <Button onClick={() => window.location.reload()}>Retry</Button>
                 <Button
                     onClick={() => router.push("/hosted-zones")}
                 >
@@ -91,74 +106,74 @@ export default function HostedZoneDetailsPage() {
     }
 
     return (
-        <SpaceBetween size="l">
-
+        <ContentLayout header={
             <Header
                 variant="h1"
-                description={`${zone.zone_type} hosted zone`}
+                info={<Info topic="zones" />}
+                description={zone.zone_type + " hosted zone"}
                 actions={
-                    <Button
-                        onClick={() => router.push("/hosted-zones")}
-                    >
-                        Back to hosted zones
-                    </Button>
+                    <SpaceBetween direction="horizontal" size="xs">
+                        <Button onClick={() => leave(() => router.push("/hosted-zones"))}>Back to hosted zones</Button>
+                        <Button onClick={() => setDialog("edit")}>Edit hosted zone</Button>
+                        <Button disabled={!!target} disabledReason="Close the record editor first" onClick={() => setDialog("delete")}>Delete hosted zone</Button>
+                    </SpaceBetween>
                 }
             >
-                {zone.domain_name}
+                <span style={{ overflowWrap: "anywhere" }}>{zone.domain_name}</span>
             </Header>
+        }>
+            <SpaceBetween size="l">
+                <ExpandableSection variant="container" headerText="Hosted zone details" defaultExpanded>
+                    <KeyValuePairs columns={3} items={[
+                        { label: "Hosted zone name", value: zone.domain_name },
+                        { label: "Type", info: <Info topic="visibility" />, value: zone.zone_type },
+                        { label: "Record count", value: String(zone.record_count) },
+                        { label: "Hosted zone ID", value: <CopyValue value={zone.id} label="hosted zone ID" /> },
+                        { label: "Description", value: zone.description || "–" },
+                        { label: "Name servers", info: <Info topic="servers" />, value: nameservers === null
+                            ? "Waiting for records"
+                            : nameservers.length ? nameservers.map(server => (
+                                <div key={server}><CopyValue value={server} label={server} /></div>
+                            )) : "No NS record at the zone root" },
+                    ]} />
+                </ExpandableSection>
+                <Tabs activeTabId={tab} onChange={({ detail }) => leave(() => setTab(detail.activeTabId))} tabs={[
+                    {
+                        id: "records",
+                        label: "Records",
+                        content: <RecordsPanel zoneId={zone.id} zoneName={zone.domain_name}
+                            onRecordsLoaded={syncRecords} />,
+                    },
+                    {
+                        id: "dnssec", label: "DNSSEC signing",
+                        content: <Alert type="info">DNSSEC signing is unavailable in this simulation.</Alert>,
+                    },
+                    {
+                        id: "tags", label: "Hosted zone tags",
+                        content: <Alert type="info">Tags are unavailable in this simulation.</Alert>,
+                    },
+                ]} />
+            </SpaceBetween>
+            {dialog && (
+                <ZoneDialog action={dialog} zone={zone} onDismiss={() => setDialog(null)}
+                    onComplete={updated => {
+                        setDialog(null);
+                        if (updated) {
+                            setZone(updated);
+                            notify({ path: "/hosted-zones/" + zone.id, message: "Hosted zone description updated." });
+                        } else {
+                            notify({ path: "/hosted-zones", message: "Deleted hosted zone " + zone.domain_name + "." });
+                            router.replace("/hosted-zones");
+                        }
+                    }} />
+            )}
+        </ContentLayout>
+    );
+}
 
-            <Container
-                header={<Header variant="h2">Hosted zone details</Header>}
-            >
-                <ColumnLayout columns={3} variant="text-grid">
-
-                    <div>
-                        <Box variant="awsui-key-label">
-                            Hosted zone name
-                        </Box>
-                        <div>{zone.domain_name}</div>
-                    </div>
-
-                    <div>
-                        <Box variant="awsui-key-label">
-                            Type
-                        </Box>
-                        <div>{zone.zone_type}</div>
-                    </div>
-
-                    <div>
-                        <Box variant="awsui-key-label">
-                            Record count
-                        </Box>
-                        <div>{zone.record_count}</div>
-                    </div>
-
-                    <div>
-                        <Box variant="awsui-key-label">
-                            Hosted zone ID
-                        </Box>
-                        <div style={{ overflowWrap: "anywhere" }}>
-                            {zone.id}
-                        </div>
-                    </div>
-
-                    <div>
-                        <Box variant="awsui-key-label">
-                            Description
-                        </Box>
-                        <div>{zone.description || "-"}</div>
-                    </div>
-
-                </ColumnLayout>
-            </Container>
-
-            <RecordsPanel
-                key={zone.id}
-                zoneId={zone.id}
-                zoneName={zone.domain_name}
-                onCountChange={handleRecordCountChange}
-            />
-
-        </SpaceBetween>
+function CopyValue({ value, label }: { value: string; label: string }) {
+    return (
+        <CopyToClipboard variant="inline" textToCopy={value} wrapText
+            copyButtonAriaLabel={"Copy " + label} copySuccessText="Copied" copyErrorText="Copy failed" />
     );
 }

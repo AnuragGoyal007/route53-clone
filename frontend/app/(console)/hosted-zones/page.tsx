@@ -3,7 +3,7 @@
 import {
     useCallback,
     useEffect,
-    useMemo,
+    useRef,
     useState,
 } from "react";
 
@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { recordsApi } from "@/lib/api";
 import { downloadJson } from "@/lib/export";
 
+import ZoneDialog from "@/components/ZoneDialog";
 import Table, {
     type TableProps,
 } from "@cloudscape-design/components/table";
@@ -18,17 +19,16 @@ import Table, {
 import Header from "@cloudscape-design/components/header";
 import Button from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import TextFilter from "@cloudscape-design/components/text-filter";
+import { useTableShortcuts } from "@/components/useKeyboardShortcuts";
+import PropertyFilter, { type PropertyFilterProps } from "@cloudscape-design/components/property-filter";
+import CollectionPreferences, { type CollectionPreferencesProps } from "@cloudscape-design/components/collection-preferences";
+import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
+import Icon from "@cloudscape-design/components/icon";
+import { useCollection } from "@cloudscape-design/collection-hooks";
 import Pagination from "@cloudscape-design/components/pagination";
-import Select from "@cloudscape-design/components/select";
-import Modal from "@cloudscape-design/components/modal";
 import Box from "@cloudscape-design/components/box";
-import Input from "@cloudscape-design/components/input";
-import Textarea from "@cloudscape-design/components/textarea";
-import FormField from "@cloudscape-design/components/form-field";
-import RadioGroup from "@cloudscape-design/components/radio-group";
 import Flashbar from "@cloudscape-design/components/flashbar";
-import Alert from "@cloudscape-design/components/alert";
+import { Info } from "@/components/ConsoleHelp";
 import Link from "@cloudscape-design/components/link";
 
 import {
@@ -36,14 +36,6 @@ import {
     ApiError,
     type HostedZone,
 } from "@/lib/api";
-
-const PAGE_SIZE = 10;
-
-const typeOptions = [
-    { label: "All types", value: "All" },
-    { label: "Public", value: "Public" },
-    { label: "Private", value: "Private" },
-];
 
 const columns: TableProps.ColumnDefinition<HostedZone>[] = [
     {
@@ -55,18 +47,25 @@ const columns: TableProps.ColumnDefinition<HostedZone>[] = [
             </Link>
         ),
         sortingField: "domain_name",
-        minWidth: 180,
+        minWidth: 205,
     },
     {
         id: "zone_type",
         header: "Type",
-        cell: (item) => item.zone_type,
+        cell: (item) => (
+            <SpaceBetween direction="horizontal" size="xs">
+                <Icon name={item.zone_type === "Private" ? "lock-private" : "globe"} />
+                {item.zone_type}
+            </SpaceBetween>
+        ),
         sortingField: "zone_type",
+        minWidth: 120,
     },
     {
         id: "created_by",
         header: "Created by",
         cell: () => "Route 53",
+        minWidth: 115,
     },
     {
         id: "record_count",
@@ -84,10 +83,58 @@ const columns: TableProps.ColumnDefinition<HostedZone>[] = [
     {
         id: "id",
         header: "Hosted zone ID",
-        cell: (item) => item.id,
+        cell: (item) => (
+            <CopyToClipboard
+                variant="inline"
+                textToCopy={item.id}
+                copyButtonAriaLabel={`Copy ID for ${item.domain_name}`}
+                copySuccessText="ID copied"
+                copyErrorText="Copy failed"
+                popoverRenderWithPortal
+            />
+        ),
+        sortingField: "id",
         minWidth: 220,
     },
 ];
+
+const displayOptions = columns.map(column => ({
+    id: column.id!,
+    label: String(column.header),
+    alwaysVisible: column.id === "domain_name",
+}));
+
+const filteringProperties = displayOptions
+    .filter(column => column.id !== "created_by")
+    .map(({ id, label }) => ({
+        key: id,
+        propertyLabel: label,
+        groupValuesLabel: label + " values",
+        operators: id === "record_count"
+            ? ["=", "!=", ">", ">=", "<", "<="]
+            : ["=", "!=", ":", "!:"],
+    }));
+
+const preferencesKey = "route53-zone-table-v1";
+type Preferences = CollectionPreferencesProps.Preferences;
+
+function loadPreferences(): Preferences {
+    const defaults: Preferences = {
+        pageSize: 10,
+        contentDensity: "comfortable",
+        wrapLines: false,
+        contentDisplay: displayOptions.map(({ id }) => ({ id, visible: true })),
+    };
+    try {
+        const saved = JSON.parse(localStorage.getItem(preferencesKey) || "null");
+        if ([5, 10, 25, 50].includes(saved?.pageSize) && Array.isArray(saved.contentDisplay)) {
+            return saved;
+        }
+    } catch {
+        // Storage can be disabled by the browser.
+    }
+    return defaults;
+}
 
 export default function HostedZonesPage() {
     const router = useRouter();
@@ -99,26 +146,11 @@ export default function HostedZonesPage() {
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
 
-    const [search, setSearch] = useState("");
-    const [typeFilter, setTypeFilter] = useState("All");
+    const [preferences, setPreferences] = useState<Preferences>(loadPreferences);
     const [page, setPage] = useState(1);
 
-    const [sortField, setSortField] = useState("domain_name");
-    const [descending, setDescending] = useState(false);
-
-    const [dialog, setDialog] = useState<
-        "create" | "edit" | "delete" | null
-    >(null);
-
-    const [domainName, setDomainName] = useState("");
-    const [zoneType, setZoneType] =
-        useState<"Public" | "Private">("Public");
-    const [description, setDescription] = useState("");
-
-    const [confirmation, setConfirmation] = useState("");
-
+    const [dialog, setDialog] = useState<"edit" | "delete" | null>(null);
     const [error, setError] = useState("");
-    const [dialogError, setDialogError] = useState("");
     const [success, setSuccess] = useState("");
 
     const selectedZone = selectedItems[0];
@@ -185,164 +217,46 @@ export default function HostedZonesPage() {
         };
     }, [router]);
 
-    // Search, filter and sort
-    const filteredZones = useMemo(() => {
-        const query = search.trim().toLowerCase();
+    const { items: filteredZones, collectionProps, propertyFilterProps, actions } = useCollection(zones, {
+        propertyFiltering: { filteringProperties },
+        sorting: { defaultState: { sortingColumn: columns[0] } },
+    });
 
-        const result = zones.filter((zone) => {
-            const matchesSearch =
-                zone.domain_name.toLowerCase().includes(query) ||
-                zone.description.toLowerCase().includes(query) ||
-                zone.id.toLowerCase().includes(query);
+    function resetPage() {
+        setPage(1);
+        setSelectedItems([]);
+    }
 
-            const matchesType =
-                typeFilter === "All" ||
-                zone.zone_type === typeFilter;
-
-            return matchesSearch && matchesType;
-        });
-
-        result.sort((a, b) => {
-            const key = sortField as keyof HostedZone;
-
-            const first = a[key];
-            const second = b[key];
-
-            const comparison =
-                typeof first === "number" &&
-                    typeof second === "number"
-                    ? first - second
-                    : String(first).localeCompare(String(second));
-
-            return descending ? -comparison : comparison;
-        });
-
-        return result;
-    }, [zones, search, typeFilter, sortField, descending]);
-
+    const pageSize = preferences.pageSize ?? 10;
     const pagesCount = Math.max(
         1,
-        Math.ceil(filteredZones.length / PAGE_SIZE)
+        Math.ceil(filteredZones.length / pageSize)
     );
 
     const currentPage = Math.min(page, pagesCount);
 
     const visibleZones = filteredZones.slice(
-        (currentPage - 1) * PAGE_SIZE,
-        currentPage * PAGE_SIZE
+        (currentPage - 1) * pageSize,
+        currentPage * pageSize
     );
 
-    // Open creation form
     function openCreate() {
-        setDomainName("");
-        setZoneType("Public");
-        setDescription("");
-        setDialogError("");
-        setDialog("create");
+        router.push("/hosted-zones/create");
     }
 
-    // Open editing form
+    const filterRef = useRef<PropertyFilterProps.Ref>(null);
+    const canEdit = selectedItems.length === 1 && visibleZones.includes(selectedZone) && !busy && !loading;
     function openEdit() {
-        if (!selectedZone) return;
-
-        setDomainName(selectedZone.domain_name);
-        setZoneType(selectedZone.zone_type);
-        setDescription(selectedZone.description);
-        setDialogError("");
-        setDialog("edit");
+        if (canEdit) setDialog("edit");
     }
 
-    // Open delete confirmation
-    function openDelete() {
-        if (!selectedZone) return;
-
-        setConfirmation("");
-        setDialogError("");
-        setDialog("delete");
-    }
-
-    function closeDialog() {
-        if (busy) return;
-
-        setDialog(null);
-        setDialogError("");
-    }
-
-    function handleRequestError(err: unknown) {
-        if (err instanceof ApiError && err.status === 401) {
-            router.replace("/login");
-            return;
-        }
-
-        setDialogError(
-            err instanceof Error
-                ? err.message
-                : "Something went wrong"
-        );
-    }
-
-    // Create or update hosted zone
-    async function saveZone() {
-        setBusy(true);
-        setDialogError("");
-        setSuccess("");
-
-        try {
-            if (dialog === "create") {
-                const created = await zonesApi.create({
-                    domain_name: domainName.trim(),
-                    zone_type: zoneType,
-                    description,
-                });
-
-                setSuccess(
-                    `Hosted zone ${created.domain_name} was created successfully.`
-                );
-            } else if (dialog === "edit" && selectedZone) {
-                await zonesApi.update(selectedZone.id, {
-                    description,
-                });
-
-                setSuccess(
-                    `Hosted zone ${selectedZone.domain_name} was updated successfully.`
-                );
-            }
-
-            setDialog(null);
-            setPage(1);
-
-            await loadZones();
-        } catch (err) {
-            handleRequestError(err);
-        } finally {
-            setBusy(false);
-        }
-    }
-
-    // Delete hosted zone
-    async function deleteZone() {
-        if (!selectedZone) return;
-
-        setBusy(true);
-        setDialogError("");
-        setSuccess("");
-
-        try {
-            await zonesApi.remove(selectedZone.id);
-
-            setSuccess(
-                `Hosted zone ${selectedZone.domain_name} was deleted successfully.`
-            );
-
-            setDialog(null);
-
-            await loadZones();
-        } catch (err) {
-            handleRequestError(err);
-        } finally {
-            setBusy(false);
-        }
-    }
+    useTableShortcuts({
+        busy: busy || loading || !!dialog,
+        create: openCreate,
+        edit: canEdit ? openEdit : undefined,
+        refresh: loadZones,
+        search: () => filterRef.current?.focus(),
+    });
 
     async function exportZones() {
         setBusy(true);
@@ -439,37 +353,50 @@ export default function HostedZonesPage() {
                         `Select ${item.domain_name}`,
                 }}
 
-                sortingColumn={columns.find(
-                    (column) => column.sortingField === sortField
-                )}
-
-                sortingDescending={descending}
-
-                onSortingChange={({ detail }) => {
-                    setSortField(
-                        detail.sortingColumn.sortingField ||
-                        "domain_name"
-                    );
-
-                    setDescending(
-                        detail.isDescending ?? false
-                    );
-
-                    setPage(1);
-                    setSelectedItems([]);
+                sortingColumn={collectionProps.sortingColumn}
+                sortingDescending={collectionProps.sortingDescending}
+                onSortingChange={event => {
+                    collectionProps.onSortingChange?.(event);
+                    resetPage();
                 }}
-
+                resizableColumns
+                columnDisplay={preferences.contentDisplay}
+                contentDensity={preferences.contentDensity}
+                wrapLines={preferences.wrapLines}
+                preferences={
+                    <CollectionPreferences
+                        preferences={preferences}
+                        pageSizePreference={{
+                            options: [5, 10, 25, 50].map(value => ({
+                                value, label: value + " hosted zones",
+                            })),
+                        }}
+                        contentDisplayPreference={{ options: displayOptions }}
+                        contentDensityPreference={{}}
+                        wrapLinesPreference={{}}
+                        onConfirm={({ detail }) => {
+                            setPreferences(detail);
+                            resetPage();
+                            try {
+                                localStorage.setItem(preferencesKey, JSON.stringify(detail));
+                            } catch {
+                                setError("Preferences applied for this visit only.");
+                            }
+                        }}
+                    />
+                }
                 header={
                     <Header
                         variant="h1"
                         counter={`(${zones.length})`}
-                        description="Manage DNS routing for your domains."
+                        info={<Info topic="zones" />}
                         actions={
                             <SpaceBetween
                                 direction="horizontal"
                                 size="xs"
                             >
                                 <Button
+                                    variant="icon"
                                     iconName="refresh"
                                     ariaLabel="Refresh hosted zones"
                                     onClick={() => void loadZones()}
@@ -490,7 +417,7 @@ export default function HostedZonesPage() {
                                 </Button>
 
                                 <Button
-                                    disabled={!selectedZone || busy}
+                                    disabled={!canEdit}
                                     onClick={openEdit}
                                 >
                                     Edit
@@ -498,18 +425,18 @@ export default function HostedZonesPage() {
 
                                 <Button
                                     disabled={!selectedZone || busy}
-                                    onClick={openDelete}
+                                    onClick={() => setDialog("delete")}
                                 >
                                     Delete
                                 </Button>
 
                                 <Button
+                                    variant="icon"
+                                    ariaLabel="Export all hosted zones as JSON"
                                     iconName="download"
                                     disabled={busy || loading || zones.length === 0}
                                     onClick={() => void exportZones()}
-                                >
-                                    Export JSON
-                                </Button>
+                                />
 
                                 <Button
                                     variant="primary"
@@ -526,49 +453,17 @@ export default function HostedZonesPage() {
                 }
 
                 filter={
-                    <div
-                        style={{
-                            display: "flex",
-                            gap: "12px",
-                            flexWrap: "wrap",
-                            alignItems: "center",
+                    <PropertyFilter
+                        {...propertyFilterProps}
+                        ref={filterRef}
+                        filteringPlaceholder="Find hosted zones"
+                        countText={filteredZones.length === 1 ? "1 match" : `${filteredZones.length} matches`}
+                        onChange={event => {
+                            propertyFilterProps.onChange(event);
+                            resetPage();
                         }}
-                    >
-                        <div style={{ flex: "1 1 300px" }}>
-                            <TextFilter
-                                filteringText={search}
-                                filteringPlaceholder="Find hosted zones"
-                                filteringAriaLabel="Find hosted zones"
-                                countText={`${filteredZones.length} matches`}
-                                onChange={({ detail }) => {
-                                    setSearch(detail.filteringText);
-                                    setPage(1);
-                                    setSelectedItems([]);
-                                }}
-                            />
-                        </div>
-
-                        <div style={{ width: "180px" }}>
-                            <Select
-                                selectedOption={
-                                    typeOptions.find(
-                                        (option) => option.value === typeFilter
-                                    ) || typeOptions[0]
-                                }
-                                options={typeOptions}
-                                ariaLabel="Filter by hosted zone type"
-                                onChange={({ detail }) => {
-                                    setTypeFilter(
-                                        detail.selectedOption.value || "All"
-                                    );
-                                    setPage(1);
-                                    setSelectedItems([]);
-                                }}
-                            />
-                        </div>
-                    </div>
+                    />
                 }
-
                 pagination={
                     <Pagination
                         currentPageIndex={currentPage}
@@ -580,7 +475,9 @@ export default function HostedZonesPage() {
                     />
                 }
 
-                empty={
+                empty={error && !zones.length ? (
+                    <Box textAlign="center"><Button onClick={loadZones}>Retry loading hosted zones</Button></Box>
+                ) : (
                     <Box textAlign="center" padding="l">
                         <SpaceBetween size="m">
                             <Box variant="strong">
@@ -602,8 +499,7 @@ export default function HostedZonesPage() {
                             ) : (
                                 <Button
                                     onClick={() => {
-                                        setSearch("");
-                                        setTypeFilter("All");
+                                        actions.setPropertyFiltering({ tokens: [], operation: "and" });
                                         setPage(1);
                                     }}
                                 >
@@ -612,192 +508,21 @@ export default function HostedZonesPage() {
                             )}
                         </SpaceBetween>
                     </Box>
-                }
+                )}
             />
 
-            {/* Create and edit modal */}
-            <Modal
-                visible={
-                    dialog === "create" || dialog === "edit"
-                }
-                onDismiss={closeDialog}
-                size="large"
-                header={
-                    dialog === "edit"
-                        ? "Edit hosted zone"
-                        : "Create hosted zone"
-                }
-
-                footer={
-                    <Box float="right">
-                        <SpaceBetween
-                            direction="horizontal"
-                            size="xs"
-                        >
-                            <Button
-                                variant="link"
-                                onClick={closeDialog}
-                                disabled={busy}
-                            >
-                                Cancel
-                            </Button>
-
-                            <Button
-                                variant="primary"
-                                loading={busy}
-                                disabled={!domainName.trim()}
-                                onClick={() => void saveZone()}
-                            >
-                                {dialog === "edit"
-                                    ? "Save changes"
-                                    : "Create hosted zone"}
-                            </Button>
-                        </SpaceBetween>
-                    </Box>
-                }
-            >
-                <SpaceBetween size="l">
-
-                    {dialogError && (
-                        <Alert type="error">
-                            {dialogError}
-                        </Alert>
-                    )}
-
-                    <FormField
-                        label="Domain name"
-                        description="The domain for which you want to manage DNS records."
-                    >
-                        <Input
-                            value={domainName}
-                            disabled={dialog === "edit" || busy}
-                            placeholder="example.com"
-                            onChange={({ detail }) =>
-                                setDomainName(detail.value)
-                            }
-                        />
-                    </FormField>
-
-                    <FormField
-                        label="Description - optional"
-                        description="Enter a description for this hosted zone."
-                        constraintText="Maximum 256 characters."
-                    >
-                        <Textarea
-                            value={description}
-                            disabled={busy}
-                            rows={3}
-                            onChange={({ detail }) =>
-                                setDescription(
-                                    detail.value.slice(0, 256)
-                                )
-                            }
-                        />
-                    </FormField>
-
-                    <FormField label="Type">
-                        <RadioGroup
-                            value={zoneType}
-                            onChange={({ detail }) =>
-                                setZoneType(
-                                    detail.value as "Public" | "Private"
-                                )
-                            }
-                            items={[
-                                {
-                                    value: "Public",
-                                    label: "Public hosted zone",
-                                    description:
-                                        "Route traffic on the internet.",
-                                    disabled: dialog === "edit" || busy,
-                                },
-                                {
-                                    value: "Private",
-                                    label: "Private hosted zone",
-                                    description:
-                                        "Route traffic within a private network.",
-                                    disabled: dialog === "edit" || busy,
-                                },
-                            ]}
-                        />
-                    </FormField>
-
-                    {zoneType === "Private" && (
-                        <Alert type="info">
-                            VPC associations are simulated in this clone.
-                        </Alert>
-                    )}
-
-                </SpaceBetween>
-            </Modal>
-
-            {/* Delete confirmation modal */}
-            <Modal
-                visible={dialog === "delete"}
-                onDismiss={closeDialog}
-                header="Delete hosted zone"
-
-                footer={
-                    <Box float="right">
-                        <SpaceBetween
-                            direction="horizontal"
-                            size="xs"
-                        >
-                            <Button
-                                variant="link"
-                                onClick={closeDialog}
-                                disabled={busy}
-                            >
-                                Cancel
-                            </Button>
-
-                            <Button
-                                variant="primary"
-                                loading={busy}
-                                disabled={confirmation !== "delete"}
-                                onClick={() => void deleteZone()}
-                            >
-                                Delete
-                            </Button>
-                        </SpaceBetween>
-                    </Box>
-                }
-            >
-                <SpaceBetween size="l">
-
-                    <Alert type="warning">
-                        Deleting a hosted zone cannot be undone.
-                    </Alert>
-
-                    {dialogError && (
-                        <Alert type="error">
-                            {dialogError}
-                        </Alert>
-                    )}
-
-                    <Box>
-                        Are you sure you want to delete{" "}
-                        <strong>
-                            {selectedZone?.domain_name}
-                        </strong>
-                        ?
-                    </Box>
-
-                    <FormField
-                        label='To confirm deletion, enter "delete".'
-                    >
-                        <Input
-                            value={confirmation}
-                            disabled={busy}
-                            onChange={({ detail }) =>
-                                setConfirmation(detail.value)
-                            }
-                        />
-                    </FormField>
-
-                </SpaceBetween>
-            </Modal>
-
+            {dialog && selectedZone && (
+                <ZoneDialog
+                    action={dialog}
+                    zone={selectedZone}
+                    onDismiss={() => setDialog(null)}
+                    onComplete={updated => {
+                        setDialog(null);
+                        setSuccess(`Hosted zone ${selectedZone.domain_name} was ${updated ? "updated" : "deleted"} successfully.`);
+                        void loadZones();
+                    }}
+                />
+            )}
         </SpaceBetween>
     );
 }
