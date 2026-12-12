@@ -1,7 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -10,13 +14,16 @@ from app.database import Base, get_db
 
 
 @pytest.fixture
-def client():
+def client(request, tmp_path):
 
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool
-    )
+    if getattr(request, "param", None) == "file":
+        engine = create_engine(URL.create("sqlite", database=str(tmp_path / "test.db")))
+    else:
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool
+        )
 
     @event.listens_for(engine, "connect")
     def enable_foreign_keys(connection, record):
@@ -92,6 +99,50 @@ def create_record(client, zone_id, name, record_type, values):
         }
     )
 
+
+# Database conflict tests
+
+
+@pytest.mark.parametrize("client", ["file"], indirect=True)
+def test_concurrent_record_creation(client, monkeypatch):
+    from app.routes import records
+
+    login(client)
+    zone_id = create_zone(client)["id"]
+    both_checked = Barrier(2, timeout=10)
+    validate_conflicts = records.validate_conflicts
+
+    def synchronized_validation(*args, **kwargs):
+        validate_conflicts(*args, **kwargs)
+        both_checked.wait()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(records, "validate_conflicts", synchronized_validation)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = [
+                pool.submit(create_record, client, zone_id, "www", "A", [address])
+                for address in ["192.0.2.1", "192.0.2.2"]
+            ]
+            responses = [request.result() for request in requests]
+
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    stored = client.get(f"/zones/{zone_id}/records").json()
+    assert sum(row["name"] == "www.example.com" for row in stored) == 1
+    assert create_record(client, zone_id, "www", "AAAA", ["::1"]).status_code == 201
+
+
+def test_database_conflict_on_record_rename(client, monkeypatch):
+    from app.routes import records
+
+    login(client)
+    zone_id = create_zone(client)["id"]
+    assert create_record(client, zone_id, "www", "A", ["192.0.2.1"]).status_code == 201
+    other = create_record(client, zone_id, "other", "A", ["192.0.2.2"]).json()
+    # Simulate a conflict appearing after the application's precheck.
+    monkeypatch.setattr(records, "validate_conflicts", lambda *args, **kwargs: None)
+    endpoint = f"/records/{other['id']}"
+    assert client.patch(endpoint, json={"name": "www"}).status_code == 409
+    assert client.get(endpoint).json()["name"] == "other.example.com"
 
 # Authentication tests
 

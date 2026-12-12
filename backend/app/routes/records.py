@@ -3,6 +3,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import String, cast, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import get_db
@@ -270,6 +271,22 @@ def validate_values(record_type, values):
 # Duplicate and conflict validation
 # ==========================================
 
+DUPLICATE_RECORD_MESSAGE = "A record with this name and type already exists"
+
+
+def commit_record(db):
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        if str(error.orig) == (
+            "UNIQUE constraint failed: dns_records.zone_id, "
+            "dns_records.name, dns_records.type"
+        ):
+            raise HTTPException(status_code=409, detail=DUPLICATE_RECORD_MESSAGE) from error
+        raise
+
+
 def validate_conflicts(
     db,
     zone,
@@ -303,10 +320,7 @@ def validate_conflicts(
         if record.type == record_type:
             raise HTTPException(
                 status_code=409,
-                detail=(
-                    "A record with this name "
-                    "and type already exists"
-                )
+                detail=DUPLICATE_RECORD_MESSAGE
             )
 
         if (
@@ -428,7 +442,7 @@ def create_record(
     )
 
     db.add(record)
-    db.commit()
+    commit_record(db)
     db.refresh(record)
 
     return serialize_record(record, zone)
@@ -536,7 +550,7 @@ def update_record(
     record.values = values
     record.ttl = ttl
 
-    db.commit()
+    commit_record(db)
     db.refresh(record)
 
     return serialize_record(record, zone)

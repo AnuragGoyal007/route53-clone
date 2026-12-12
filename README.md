@@ -265,6 +265,13 @@ Swagger documentation is available at `http://localhost:8000/docs`.
 
 SQLite tables are initialized automatically on backend startup.
 
+New databases enforce one DNS record set per hosted zone, name, and type.
+For an existing database, back it up, then run `python -m app.migrate_record_identity`
+from the backend directory using the same `ROUTE53_DB_PATH` as the service.
+On Railway, run it in the backend service with the persistent volume mounted.
+This manual migration preserves records and can be rerun. If it finds duplicates,
+it reports the first conflicting group and exits before changing the schema.
+
 ### Frontend Setup
 
 Open a separate terminal from the project root:
@@ -322,7 +329,8 @@ python -m pytest -v
 
 Automated tests cover authentication, hosted zone CRUD, all nine required DNS record types, input validation, protected records and transactional bulk deletion.
 
-Tests use an isolated in-memory SQLite database.
+Tests use isolated SQLite databases. The concurrent-save test uses a temporary
+database file so the requests exercise separate connections.
 
 ### Frontend
 

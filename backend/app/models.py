@@ -7,6 +7,7 @@ from sqlalchemy import (
     String,
     Text,
     ForeignKey,
+    Index,
     DateTime,
     JSON
 )
@@ -99,3 +100,9 @@ class DNSRecord(Base):
     ttl = Column(Integer, default=300, nullable=False)
 
     created_at = Column(DateTime, default=utc_now)
+
+
+record_identity_index = Index(
+    "uq_dns_records_zone_name_type", DNSRecord.zone_id, DNSRecord.name,
+    DNSRecord.type, unique=True
+)
