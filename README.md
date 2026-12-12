@@ -70,8 +70,82 @@ For a short local evaluation, create `example.com`, check its two system records
 
 ## Application screenshots
 
-<!-- Insert verified local screenshots here, before the Technology stack heading. -->
-Local captures are pending. The [screenshot checklist](docs/screenshots/README.md) lists the exact views, filenames and capture sequence.
+### Hosted zones
+
+Compare public and private zones by name, record count and hosted zone ID.
+
+![Hosted zones table with five public zones and the private staging.internal zone](docs/screenshots/02-hosted-zones.png.png)
+
+### DNS records
+
+A new zone starts with protected NS and SOA sets. The lock icons identify both in the Records table.
+
+![Records tab for example.com showing NS and SOA values, routing policy and TTLs](docs/screenshots/05-dns-records.png.png)
+
+### Quick Create Record
+
+Set `test.example.com` to `192.0.2.50` with a 300-second TTL, or choose a preset.
+
+![Quick Create form for an A record with four TTL presets and simple routing](docs/screenshots/08-quick-create-record.png.png)
+
+### Edit a record in the SplitPanel
+
+Review the selected record’s name, IPv4 address and TTL in the side panel before saving.
+
+<img src="docs/screenshots/09-edit-record.png.png" alt="Edit record panel for test.example.com with value 192.0.2.20 and Save and Cancel buttons" width="400">
+
+### BIND zone file import
+
+Review or edit the [sample zone file](frontend/public/example.zone) before choosing **Preview**.
+
+<img src="docs/screenshots/10-bind-import.png.png" alt="Import zone file dialog with example.zone loaded and the original BIND text ready to preview" width="760">
+
+### Keyboard shortcuts
+
+Press `?` to see table and console commands or turn shortcuts off for the current visit.
+
+<img src="docs/screenshots/11-keyboard-shortcuts.png.png" alt="Keyboard shortcuts dialog with table actions, theme toggle and the enable checkbox" width="500">
+
+### Dark mode
+
+View zone details and the Records table together in the dark theme.
+
+![Dark console showing example.com with three record sets and expanded zone details](docs/screenshots/12-dark-mode.png.png)
+
+<details>
+<summary>More views — sign-in, zone setup, filters and preferences</summary>
+
+### Demo sign-in
+
+Fill the demo credentials from the simulation notice or enter them manually.
+
+![Sign-in form with the demo account notice and Show password checkbox](docs/screenshots/01-login.png.png)
+
+### Create a hosted zone
+
+Enter a domain and optional description, then choose public or private visibility.
+
+![Hosted zone configuration form with Public hosted zone selected](docs/screenshots/03-create-hosted-zone.png.png)
+
+### Hosted zone details
+
+Expand the details for `example.com` to see its ID, record count and four simulated name servers.
+
+![Expanded details for the public example.com zone with two record sets](docs/screenshots/04-hosted-zone-details.png.png)
+
+### Property filters
+
+Narrow the zone list by name, type, record count, description or ID.
+
+![Hosted zones search field with its property menu open](docs/screenshots/06-property-filter.png.png)
+
+### Table preferences
+
+Choose a page size, adjust row density and reorder or hide columns.
+
+![Hosted zones preferences with 10 rows per page selected and column visibility controls](docs/screenshots/07-table-preferences.png.png)
+
+</details>
 
 ## Technology stack
 
@@ -167,7 +241,7 @@ frontend/
   tests/                   Node.js regression tests
   next.config.ts           API rewrites
   package.json
-docs/screenshots/          Capture checklist
+docs/screenshots/          12 console screenshots and capture checklist
 ```
 
 ## API reference
