@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { ZoneLabelContext } from "@/components/ConsoleLayout";
+import { useContext, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
 import Header from "@cloudscape-design/components/header";
@@ -21,6 +22,7 @@ import {
 
 export default function HostedZoneDetailsPage() {
     const { zoneId } = useParams<{ zoneId: string }>();
+    const setZoneLabel = useContext(ZoneLabelContext);
     const router = useRouter();
 
     const [zone, setZone] = useState<HostedZone | null>(null);
@@ -45,7 +47,9 @@ export default function HostedZoneDetailsPage() {
 
         zonesApi.get(zoneId)
             .then((data) => {
-                if (active) setZone(data);
+                if (!active) return;
+                setZone(data);
+                setZoneLabel(data);
             })
             .catch((err) => {
                 if (!active) return;
@@ -68,7 +72,7 @@ export default function HostedZoneDetailsPage() {
         return () => {
             active = false;
         };
-    }, [zoneId, router]);
+    }, [zoneId, router, setZoneLabel]);
 
     if (loading) {
         return <Spinner size="large" />;

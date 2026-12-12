@@ -8,18 +8,12 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 import Box from "@cloudscape-design/components/box";
 import StatusIndicator from "@cloudscape-design/components/status-indicator";
 
-const titles: Record<string, string> = {
-    dashboard: "Dashboard",
-    "health-checks": "Health checks",
-    "traffic-policies": "Traffic policies",
-    resolver: "Resolver",
-    profiles: "Profiles",
-};
+import { pageNames } from "@/lib/navigation";
 
 export default function PlaceholderPage() {
     const { section } = useParams<{ section: string }>();
 
-    const title = titles[section];
+    const title = pageNames[section];
 
     if (!title) {
         return (

@@ -3,7 +3,6 @@
 import {
     useCallback,
     useEffect,
-    useMemo,
     useState,
 } from "react";
 
@@ -18,9 +17,13 @@ import Table, {
 import Header from "@cloudscape-design/components/header";
 import Button from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import TextFilter from "@cloudscape-design/components/text-filter";
+import PropertyFilter from "@cloudscape-design/components/property-filter";
+import CollectionPreferences, { type CollectionPreferencesProps } from "@cloudscape-design/components/collection-preferences";
+import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
+import Icon from "@cloudscape-design/components/icon";
+import { useCollection } from "@cloudscape-design/collection-hooks";
+import { zoneGuide } from "@/lib/navigation";
 import Pagination from "@cloudscape-design/components/pagination";
-import Select from "@cloudscape-design/components/select";
 import Modal from "@cloudscape-design/components/modal";
 import Box from "@cloudscape-design/components/box";
 import Input from "@cloudscape-design/components/input";
@@ -37,14 +40,6 @@ import {
     type HostedZone,
 } from "@/lib/api";
 
-const PAGE_SIZE = 10;
-
-const typeOptions = [
-    { label: "All types", value: "All" },
-    { label: "Public", value: "Public" },
-    { label: "Private", value: "Private" },
-];
-
 const columns: TableProps.ColumnDefinition<HostedZone>[] = [
     {
         id: "domain_name",
@@ -55,18 +50,25 @@ const columns: TableProps.ColumnDefinition<HostedZone>[] = [
             </Link>
         ),
         sortingField: "domain_name",
-        minWidth: 180,
+        minWidth: 205,
     },
     {
         id: "zone_type",
         header: "Type",
-        cell: (item) => item.zone_type,
+        cell: (item) => (
+            <SpaceBetween direction="horizontal" size="xs">
+                <Icon name={item.zone_type === "Private" ? "lock-private" : "globe"} />
+                {item.zone_type}
+            </SpaceBetween>
+        ),
         sortingField: "zone_type",
+        minWidth: 120,
     },
     {
         id: "created_by",
         header: "Created by",
         cell: () => "Route 53",
+        minWidth: 115,
     },
     {
         id: "record_count",
@@ -84,10 +86,58 @@ const columns: TableProps.ColumnDefinition<HostedZone>[] = [
     {
         id: "id",
         header: "Hosted zone ID",
-        cell: (item) => item.id,
+        cell: (item) => (
+            <CopyToClipboard
+                variant="inline"
+                textToCopy={item.id}
+                copyButtonAriaLabel={`Copy ID for ${item.domain_name}`}
+                copySuccessText="ID copied"
+                copyErrorText="Copy failed"
+                popoverRenderWithPortal
+            />
+        ),
+        sortingField: "id",
         minWidth: 220,
     },
 ];
+
+const displayOptions = columns.map(column => ({
+    id: column.id!,
+    label: String(column.header),
+    alwaysVisible: column.id === "domain_name",
+}));
+
+const filteringProperties = displayOptions
+    .filter(column => column.id !== "created_by")
+    .map(({ id, label }) => ({
+        key: id,
+        propertyLabel: label,
+        groupValuesLabel: label + " values",
+        operators: id === "record_count"
+            ? ["=", "!=", ">", ">=", "<", "<="]
+            : ["=", "!=", ":", "!:"],
+    }));
+
+const preferencesKey = "route53-zone-table-v1";
+type Preferences = CollectionPreferencesProps.Preferences;
+
+function loadPreferences(): Preferences {
+    const defaults: Preferences = {
+        pageSize: 10,
+        contentDensity: "comfortable",
+        wrapLines: false,
+        contentDisplay: displayOptions.map(({ id }) => ({ id, visible: true })),
+    };
+    try {
+        const saved = JSON.parse(localStorage.getItem(preferencesKey) || "null");
+        if ([5, 10, 25, 50].includes(saved?.pageSize) && Array.isArray(saved.contentDisplay)) {
+            return saved;
+        }
+    } catch {
+        // Storage can be disabled by the browser.
+    }
+    return defaults;
+}
 
 export default function HostedZonesPage() {
     const router = useRouter();
@@ -99,12 +149,8 @@ export default function HostedZonesPage() {
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
 
-    const [search, setSearch] = useState("");
-    const [typeFilter, setTypeFilter] = useState("All");
+    const [preferences, setPreferences] = useState<Preferences>(loadPreferences);
     const [page, setPage] = useState(1);
-
-    const [sortField, setSortField] = useState("domain_name");
-    const [descending, setDescending] = useState(false);
 
     const [dialog, setDialog] = useState<
         "create" | "edit" | "delete" | null
@@ -185,51 +231,27 @@ export default function HostedZonesPage() {
         };
     }, [router]);
 
-    // Search, filter and sort
-    const filteredZones = useMemo(() => {
-        const query = search.trim().toLowerCase();
+    const { items: filteredZones, collectionProps, propertyFilterProps, actions } = useCollection(zones, {
+        propertyFiltering: { filteringProperties },
+        sorting: { defaultState: { sortingColumn: columns[0] } },
+    });
 
-        const result = zones.filter((zone) => {
-            const matchesSearch =
-                zone.domain_name.toLowerCase().includes(query) ||
-                zone.description.toLowerCase().includes(query) ||
-                zone.id.toLowerCase().includes(query);
+    function resetPage() {
+        setPage(1);
+        setSelectedItems([]);
+    }
 
-            const matchesType =
-                typeFilter === "All" ||
-                zone.zone_type === typeFilter;
-
-            return matchesSearch && matchesType;
-        });
-
-        result.sort((a, b) => {
-            const key = sortField as keyof HostedZone;
-
-            const first = a[key];
-            const second = b[key];
-
-            const comparison =
-                typeof first === "number" &&
-                    typeof second === "number"
-                    ? first - second
-                    : String(first).localeCompare(String(second));
-
-            return descending ? -comparison : comparison;
-        });
-
-        return result;
-    }, [zones, search, typeFilter, sortField, descending]);
-
+    const pageSize = preferences.pageSize ?? 10;
     const pagesCount = Math.max(
         1,
-        Math.ceil(filteredZones.length / PAGE_SIZE)
+        Math.ceil(filteredZones.length / pageSize)
     );
 
     const currentPage = Math.min(page, pagesCount);
 
     const visibleZones = filteredZones.slice(
-        (currentPage - 1) * PAGE_SIZE,
-        currentPage * PAGE_SIZE
+        (currentPage - 1) * pageSize,
+        currentPage * pageSize
     );
 
     // Open creation form
@@ -439,37 +461,50 @@ export default function HostedZonesPage() {
                         `Select ${item.domain_name}`,
                 }}
 
-                sortingColumn={columns.find(
-                    (column) => column.sortingField === sortField
-                )}
-
-                sortingDescending={descending}
-
-                onSortingChange={({ detail }) => {
-                    setSortField(
-                        detail.sortingColumn.sortingField ||
-                        "domain_name"
-                    );
-
-                    setDescending(
-                        detail.isDescending ?? false
-                    );
-
-                    setPage(1);
-                    setSelectedItems([]);
+                sortingColumn={collectionProps.sortingColumn}
+                sortingDescending={collectionProps.sortingDescending}
+                onSortingChange={event => {
+                    collectionProps.onSortingChange?.(event);
+                    resetPage();
                 }}
-
+                resizableColumns
+                columnDisplay={preferences.contentDisplay}
+                contentDensity={preferences.contentDensity}
+                wrapLines={preferences.wrapLines}
+                preferences={
+                    <CollectionPreferences
+                        preferences={preferences}
+                        pageSizePreference={{
+                            options: [5, 10, 25, 50].map(value => ({
+                                value, label: value + " hosted zones",
+                            })),
+                        }}
+                        contentDisplayPreference={{ options: displayOptions }}
+                        contentDensityPreference={{}}
+                        wrapLinesPreference={{}}
+                        onConfirm={({ detail }) => {
+                            setPreferences(detail);
+                            resetPage();
+                            try {
+                                localStorage.setItem(preferencesKey, JSON.stringify(detail));
+                            } catch {
+                                setError("Preferences applied for this visit only.");
+                            }
+                        }}
+                    />
+                }
                 header={
                     <Header
                         variant="h1"
                         counter={`(${zones.length})`}
-                        description="Manage DNS routing for your domains."
+                        info={<Link variant="info" external href={zoneGuide}>Info</Link>}
                         actions={
                             <SpaceBetween
                                 direction="horizontal"
                                 size="xs"
                             >
                                 <Button
+                                    variant="icon"
                                     iconName="refresh"
                                     ariaLabel="Refresh hosted zones"
                                     onClick={() => void loadZones()}
@@ -504,12 +539,12 @@ export default function HostedZonesPage() {
                                 </Button>
 
                                 <Button
+                                    variant="icon"
+                                    ariaLabel="Export all hosted zones as JSON"
                                     iconName="download"
                                     disabled={busy || loading || zones.length === 0}
                                     onClick={() => void exportZones()}
-                                >
-                                    Export JSON
-                                </Button>
+                                />
 
                                 <Button
                                     variant="primary"
@@ -526,49 +561,16 @@ export default function HostedZonesPage() {
                 }
 
                 filter={
-                    <div
-                        style={{
-                            display: "flex",
-                            gap: "12px",
-                            flexWrap: "wrap",
-                            alignItems: "center",
+                    <PropertyFilter
+                        {...propertyFilterProps}
+                        filteringPlaceholder="Find hosted zones"
+                        countText={filteredZones.length === 1 ? "1 match" : `${filteredZones.length} matches`}
+                        onChange={event => {
+                            propertyFilterProps.onChange(event);
+                            resetPage();
                         }}
-                    >
-                        <div style={{ flex: "1 1 300px" }}>
-                            <TextFilter
-                                filteringText={search}
-                                filteringPlaceholder="Find hosted zones"
-                                filteringAriaLabel="Find hosted zones"
-                                countText={`${filteredZones.length} matches`}
-                                onChange={({ detail }) => {
-                                    setSearch(detail.filteringText);
-                                    setPage(1);
-                                    setSelectedItems([]);
-                                }}
-                            />
-                        </div>
-
-                        <div style={{ width: "180px" }}>
-                            <Select
-                                selectedOption={
-                                    typeOptions.find(
-                                        (option) => option.value === typeFilter
-                                    ) || typeOptions[0]
-                                }
-                                options={typeOptions}
-                                ariaLabel="Filter by hosted zone type"
-                                onChange={({ detail }) => {
-                                    setTypeFilter(
-                                        detail.selectedOption.value || "All"
-                                    );
-                                    setPage(1);
-                                    setSelectedItems([]);
-                                }}
-                            />
-                        </div>
-                    </div>
+                    />
                 }
-
                 pagination={
                     <Pagination
                         currentPageIndex={currentPage}
@@ -580,7 +582,9 @@ export default function HostedZonesPage() {
                     />
                 }
 
-                empty={
+                empty={error && !zones.length ? (
+                    <Box textAlign="center"><Button onClick={loadZones}>Retry loading hosted zones</Button></Box>
+                ) : (
                     <Box textAlign="center" padding="l">
                         <SpaceBetween size="m">
                             <Box variant="strong">
@@ -602,8 +606,7 @@ export default function HostedZonesPage() {
                             ) : (
                                 <Button
                                     onClick={() => {
-                                        setSearch("");
-                                        setTypeFilter("All");
+                                        actions.setPropertyFiltering({ tokens: [], operation: "and" });
                                         setPage(1);
                                     }}
                                 >
@@ -612,7 +615,7 @@ export default function HostedZonesPage() {
                             )}
                         </SpaceBetween>
                     </Box>
-                }
+                )}
             />
 
             {/* Create and edit modal */}

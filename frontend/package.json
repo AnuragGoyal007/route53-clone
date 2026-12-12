@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@cloudscape-design/collection-hooks": "^1.0.113",
     "@cloudscape-design/components": "^3.0.1439",
     "@cloudscape-design/global-styles": "^1.0.73",
     "next": "16.5.1",

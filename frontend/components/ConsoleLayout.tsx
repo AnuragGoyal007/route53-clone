@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import AppLayout from "@cloudscape-design/components/app-layout";
-import TopNavigation from "@cloudscape-design/components/top-navigation";
+import GlobalNavigation from "./GlobalNavigation";
+import { I18nProvider } from "@cloudscape-design/components/i18n";
+import messages from "@cloudscape-design/components/i18n/messages/all.en";
 import SideNavigation from "@cloudscape-design/components/side-navigation";
 import BreadcrumbGroup from "@cloudscape-design/components/breadcrumb-group";
 import Spinner from "@cloudscape-design/components/spinner";
@@ -13,53 +15,10 @@ import Button from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 
 import { authApi, ApiError, type User } from "@/lib/api";
-import { toggleThemeMode } from "@/lib/appearance";
+import { navigationItems, pageNames } from "@/lib/navigation";
 
-
-const navigationItems = [
-    {
-        type: "link" as const,
-        text: "Dashboard",
-        href: "/dashboard",
-    },
-    {
-        type: "link" as const,
-        text: "Hosted zones",
-        href: "/hosted-zones",
-    },
-    {
-        type: "link" as const,
-        text: "Health checks",
-        href: "/health-checks",
-    },
-    {
-        type: "link" as const,
-        text: "Traffic policies",
-        href: "/traffic-policies",
-    },
-    {
-        type: "divider" as const,
-    },
-    {
-        type: "link" as const,
-        text: "Resolver",
-        href: "/resolver",
-    },
-    {
-        type: "link" as const,
-        text: "Profiles",
-        href: "/profiles",
-    },
-];
-
-const pageNames: Record<string, string> = {
-    dashboard: "Dashboard",
-    "hosted-zones": "Hosted zones",
-    "health-checks": "Health checks",
-    "traffic-policies": "Traffic policies",
-    resolver: "Resolver",
-    profiles: "Profiles",
-};
+type ZoneLabel = { id: string; domain_name: string };
+export const ZoneLabelContext = createContext<(zone: ZoneLabel) => void>(() => {});
 
 export default function ConsoleLayout({
     children,
@@ -72,7 +31,7 @@ export default function ConsoleLayout({
     const [user, setUser] = useState<User | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
-    const [navigationOpen, setNavigationOpen] = useState(true);
+    const [zone, setZone] = useState<ZoneLabel | null>(null);
 
     useEffect(() => {
         let active = true;
@@ -161,7 +120,7 @@ export default function ConsoleLayout({
         ...(isZoneDetails
             ? [
                 {
-                    text: "Records",
+                    text: zone?.id === pathname.split("/")[2] ? zone.domain_name : "Hosted zone",
                     href: pathname,
                 },
             ]
@@ -169,56 +128,11 @@ export default function ConsoleLayout({
     ];
 
     return (
-        <>
-            <header id="console-header">
-                <TopNavigation
-                    identity={{
-                        href: "/hosted-zones",
-                        title: "aws | Route 53",
-                    }}
-                    utilities={[
-                        {
-                            type: "menu-dropdown",
-                            text: user.display_name,
-                            description: "Demo account",
-                            iconName: "user-profile",
-                            items: [
-                                {
-                                    id: "theme",
-                                    text: "Toggle light/dark mode",
-                                },
-                                {
-                                    id: "logout",
-                                    text: "Sign out",
-                                },
-                            ],
-                            onItemClick: ({ detail }) => {
-                                if (detail.id === "theme") {
-                                    toggleThemeMode();
-                                }
-
-                                if (detail.id === "logout") {
-                                    void handleLogout();
-                                }
-                            },
-                        },
-                    ]}
-                    i18nStrings={{
-                        overflowMenuTriggerText: "More",
-                        overflowMenuTitleText: "All",
-                        overflowMenuBackIconAriaLabel: "Back",
-                        overflowMenuDismissIconAriaLabel: "Close",
-                    }}
-                />
-            </header>
-
+        <I18nProvider locale="en" messages={[messages]}>
+            <GlobalNavigation account={user.display_name} onLogout={handleLogout} />
             <AppLayout
                 headerSelector="#console-header"
                 navigationWidth={240}
-                navigationOpen={navigationOpen}
-                onNavigationChange={({ detail }) =>
-                    setNavigationOpen(detail.open)
-                }
                 toolsHide
                 contentType="table"
                 navigation={
@@ -258,7 +172,7 @@ export default function ConsoleLayout({
                         </Alert>
                     ) : undefined
                 }
-                content={children}
+                content={<ZoneLabelContext.Provider value={setZone}>{children}</ZoneLabelContext.Provider>}
                 ariaLabels={{
                     navigation: "Navigation",
                     navigationToggle: "Open navigation",
@@ -266,6 +180,6 @@ export default function ConsoleLayout({
                     notifications: "Notifications",
                 }}
             />
-        </>
+        </I18nProvider>
     );
 }
