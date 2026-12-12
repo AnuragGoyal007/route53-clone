@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
+import { useContext, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Alert from "@cloudscape-design/components/alert";
 import Button from "@cloudscape-design/components/button";
@@ -10,7 +10,8 @@ import Form from "@cloudscape-design/components/form";
 import FormField from "@cloudscape-design/components/form-field";
 import Header from "@cloudscape-design/components/header";
 import Input, { type InputProps } from "@cloudscape-design/components/input";
-import Link from "@cloudscape-design/components/link";
+import { useUnsavedChanges } from "@/components/useUnsavedChanges";
+import { Info } from "@/components/ConsoleHelp";
 import Modal from "@cloudscape-design/components/modal";
 import RadioGroup from "@cloudscape-design/components/radio-group";
 import SpaceBetween from "@cloudscape-design/components/space-between";
@@ -18,7 +19,6 @@ import Textarea, { type TextareaProps } from "@cloudscape-design/components/text
 import { ZoneNoticeContext } from "@/components/ConsoleLayout";
 import { ApiError, zonesApi, type HostedZoneCreate } from "@/lib/api";
 import { domainError, zonePath } from "@/lib/hostedZone";
-import { zoneGuide } from "@/lib/navigation";
 
 export default function CreateZonePage() {
     const router = useRouter();
@@ -37,15 +37,7 @@ export default function CreateZonePage() {
     const invalidDomain = domainError(domain);
     const tooLong = Array.from(description).length > 256;
 
-    useEffect(() => {
-        if (!dirty || busy) return;
-        function warn(event: BeforeUnloadEvent) {
-            event.preventDefault();
-            event.returnValue = true;
-        }
-        window.addEventListener("beforeunload", warn);
-        return () => window.removeEventListener("beforeunload", warn);
-    }, [dirty, busy]);
+    useUnsavedChanges(Boolean(dirty) && !busy);
 
     async function submit(event: FormEvent) {
         event.preventDefault();
@@ -84,7 +76,7 @@ export default function CreateZonePage() {
 
     return (
         <ContentLayout header={
-            <Header variant="h1" info={<Link variant="info" external href={zoneGuide}>Info</Link>}>
+            <Header variant="h1" info={<Info topic="zones" />}>
                 Create hosted zone
             </Header>
         }>
@@ -115,7 +107,7 @@ export default function CreateZonePage() {
                                 <Textarea ref={descriptionInput} rows={3} value={description} disabled={busy}
                                     onChange={({ detail }) => setDescription(detail.value)} />
                             </FormField>
-                            <FormField label="Type" info={<Link variant="info" external href={zoneGuide}>Info</Link>}>
+                            <FormField label="Type" info={<Info topic="visibility" />}>
                                 <RadioGroup value={type}
                                     onChange={({ detail }) => setType(detail.value === "Private" ? "Private" : "Public")}
                                     items={[

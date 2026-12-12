@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 import Alert from "@cloudscape-design/components/alert";
@@ -10,7 +10,9 @@ import FormField from "@cloudscape-design/components/form-field";
 import Header from "@cloudscape-design/components/header";
 import Input from "@cloudscape-design/components/input";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import Box from "@cloudscape-design/components/box";
+import Checkbox from "@cloudscape-design/components/checkbox";
+import Spinner from "@cloudscape-design/components/spinner";
+import { ConsoleFooter } from "@/components/ConsoleHelp";
 
 import { authApi } from "@/lib/api";
 
@@ -22,8 +24,26 @@ export default function LoginPage() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
 
+    const [visible, setVisible] = useState(false);
+    const [checking, setChecking] = useState(true);
+
+    useEffect(() => {
+        let active = true;
+        authApi.me().then(() => {
+            if (active) router.replace("/hosted-zones");
+        }).catch(() => {
+            if (active) setChecking(false);
+        });
+        return () => { active = false; };
+    }, [router]);
+
+    if (checking) return (
+        <main className="session-loading"><span role="status"><Spinner /> Checking session…</span></main>
+    );
+
     async function handleLogin(event: FormEvent) {
         event.preventDefault();
+        if (loading || !username || !password) return;
 
         setError("");
         setLoading(true);
@@ -38,34 +58,46 @@ export default function LoginPage() {
                     ? err.message
                     : "Unable to sign in"
             );
-        } finally {
             setLoading(false);
         }
     }
 
     return (
         <div className="login-page">
+            <title>Sign in | Route 53 Demo</title>
             <header className="login-header">
-                aws | Route 53
+                Route 53 · Demo
             </header>
 
             <main className="login-content">
                 <SpaceBetween size="l">
                     <Header variant="h1">
-                        Sign in to Route 53
+                        Sign in to the demo
                     </Header>
 
+                    <Alert type="info" header="Educational simulation">
+                        <SpaceBetween size="s">
+                            <div>Use only the demo account. Never enter real AWS credentials.</div>
+                            <div>Username <strong>demo</strong> · Password <strong>demo123</strong></div>
+                            <Button disabled={loading} onClick={() => {
+                                setUsername("demo");
+                                setPassword("demo123");
+                                setError("");
+                            }}>Fill demo credentials</Button>
+                        </SpaceBetween>
+                    </Alert>
                     <Container>
                         <form onSubmit={handleLogin}>
                             <SpaceBetween size="l">
                                 {error && (
-                                    <Alert type="error">
+                                    <Alert type="error" statusIconAriaLabel="Error">
                                         {error}
                                     </Alert>
                                 )}
 
                                 <FormField label="Username">
                                     <Input
+                                        name="username" autoComplete={false} disabled={loading}
                                         value={username}
                                         onChange={({ detail }) =>
                                             setUsername(detail.value)
@@ -76,7 +108,8 @@ export default function LoginPage() {
 
                                 <FormField label="Password">
                                     <Input
-                                        type="password"
+                                        name="password" autoComplete={false} disabled={loading}
+                                        type={visible ? "text" : "password"}
                                         value={password}
                                         onChange={({ detail }) =>
                                             setPassword(detail.value)
@@ -85,11 +118,15 @@ export default function LoginPage() {
                                     />
                                 </FormField>
 
+                                <Checkbox checked={visible} disabled={loading}
+                                    onChange={({ detail }) => setVisible(detail.checked)}>
+                                    Show password
+                                </Checkbox>
                                 <Button
                                     variant="primary"
                                     formAction="submit"
                                     loading={loading}
-                                    disabled={!username || !password}
+                                    disabled={loading || !username || !password}
                                     fullWidth
                                 >
                                     Sign in
@@ -97,24 +134,10 @@ export default function LoginPage() {
                             </SpaceBetween>
                         </form>
                     </Container>
-
-                    <Alert type="info" header="Demo credentials">
-                        <SpaceBetween size="xs">
-                            <Box>Username: demo</Box>
-                            <Box>Password: demo123</Box>
-                            <Box>
-                                This is a simulated console.
-                                Do not enter real AWS credentials.
-                            </Box>
-                        </SpaceBetween>
-                    </Alert>
                 </SpaceBetween>
             </main>
 
-            <footer className="login-footer">
-                Route 53 Clone — Full Stack Assignment.
-                Not affiliated with Amazon Web Services.
-            </footer>
+            <ConsoleFooter />
         </div>
     );
 }

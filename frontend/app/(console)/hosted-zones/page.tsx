@@ -23,10 +23,10 @@ import CollectionPreferences, { type CollectionPreferencesProps } from "@cloudsc
 import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
 import Icon from "@cloudscape-design/components/icon";
 import { useCollection } from "@cloudscape-design/collection-hooks";
-import { zoneGuide } from "@/lib/navigation";
 import Pagination from "@cloudscape-design/components/pagination";
 import Box from "@cloudscape-design/components/box";
 import Flashbar from "@cloudscape-design/components/flashbar";
+import { Info } from "@/components/ConsoleHelp";
 import Link from "@cloudscape-design/components/link";
 
 import {
@@ -373,7 +373,7 @@ export default function HostedZonesPage() {
                     <Header
                         variant="h1"
                         counter={`(${zones.length})`}
-                        info={<Link variant="info" external href={zoneGuide}>Info</Link>}
+                        info={<Info topic="zones" />}
                         actions={
                             <SpaceBetween
                                 direction="horizontal"

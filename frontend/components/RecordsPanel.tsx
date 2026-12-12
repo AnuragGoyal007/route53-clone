@@ -26,7 +26,8 @@ import CollectionPreferences from "@cloudscape-design/components/collection-pref
 import Checkbox from "@cloudscape-design/components/checkbox";
 import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
 import Icon from "@cloudscape-design/components/icon";
-import Link from "@cloudscape-design/components/link";
+import { useUnsavedChanges } from "./useUnsavedChanges";
+import { Info } from "@/components/ConsoleHelp";
 import { downloadJson } from "@/lib/export";
 import {
     columnOptions, filterAndSort, normalizePreferences, pageSizes, preferenceKey,
@@ -231,6 +232,8 @@ export default function RecordsPanel({
     const [errors, setErrors] = useState<RecordErrors>({});
     const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
     const dirty = !!editor && hasDraftChanges(editor.initial, editor.draft);
+
+    useUnsavedChanges(dirty && !busy);
 
     function openEdit() {
         if (!selectedRecord || busy || editor) return;
@@ -482,7 +485,7 @@ export default function RecordsPanel({
                         counter={selectedItems.length
                             ? `(${selectedItems.length} selected of ${records.length})`
                             : `(${records.length})`}
-                        info={<Link variant="info" external href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resource-record-sets-listing.html">Info</Link>}
+                        info={<Info topic="types" />}
                         actions={
                             <SpaceBetween
                                 direction="horizontal"
@@ -609,8 +612,8 @@ export default function RecordsPanel({
                         {selectedRecord.is_protected && (
                             <Alert type="info">
                                 This is an automatically generated
-                                system record. Editing and deletion
-                                are disabled in this clone.
+                                system record. Editing and deletion are disabled.{" "}
+                                <Info topic="protected" />
                             </Alert>
                         )}
 

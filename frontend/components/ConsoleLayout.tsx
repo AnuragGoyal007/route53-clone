@@ -1,10 +1,13 @@
 "use client";
 
-import { createContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useRef, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import SplitPanel from "@cloudscape-design/components/split-panel";
-import AppLayout from "@cloudscape-design/components/app-layout";
+import Modal from "@cloudscape-design/components/modal";
+import { ConsoleHelp, ConsoleFooter, HelpContext, type Topic } from "./ConsoleHelp";
+import { DraftContext } from "./useUnsavedChanges";
+import AppLayout, { type AppLayoutProps } from "@cloudscape-design/components/app-layout";
 import GlobalNavigation from "./GlobalNavigation";
 import { I18nProvider } from "@cloudscape-design/components/i18n";
 import messages from "@cloudscape-design/components/i18n/messages/all.en";
@@ -38,6 +41,18 @@ export default function ConsoleLayout({
     const router = useRouter();
     const pathname = usePathname();
 
+    const layout = useRef<AppLayoutProps.Ref>(null);
+    const [help, setHelp] = useState<Topic | null>(null);
+    const [dirty, setDirty] = useState(false);
+    const [pending, setPending] = useState<(() => void) | null>(null);
+    function leave(action: () => void) {
+        if (dirty) setPending(() => action);
+        else action();
+    }
+    function navigate(href: string) {
+        if (href !== pathname) leave(() => router.push(href));
+    }
+
     const [panelSize, setPanelSize] = useState(460);
     const [target, setTarget] = useState<HTMLDivElement | null>(null);
     const [closeEditor, setClose] = useState<(() => void) | null>(null);
@@ -48,6 +63,7 @@ export default function ConsoleLayout({
     const [previousPath, setPreviousPath] = useState(pathname);
     if (previousPath !== pathname) {
         setPreviousPath(pathname);
+        setHelp(null);
         if (notice?.path !== pathname) setNotice(null);
     }
     const [zone, setZone] = useState<ZoneLabel | null>(null);
@@ -91,7 +107,7 @@ export default function ConsoleLayout({
     if (loading) {
         return (
             <div className="session-loading">
-                <Spinner size="large" />
+                <span role="status"><Spinner /> Checking session…</span>
             </div>
         );
     }
@@ -127,6 +143,7 @@ export default function ConsoleLayout({
         section === "hosted-zones" &&
         pathname.split("/").filter(Boolean).length > 1;
 
+    const zoneName = zone && zone.id === pathname.split("/")[2] ? zone.domain_name : "Hosted zone";
     const creatingRecord = isZoneDetails && pathname.endsWith("/create-record");
     const breadcrumbItems = [
         {
@@ -142,7 +159,7 @@ export default function ConsoleLayout({
                 {
                     text: pathname === "/hosted-zones/create"
                         ? "Create hosted zone"
-                        : zone?.id === pathname.split("/")[2] ? zone.domain_name : "Hosted zone",
+                        : zoneName,
                     href: creatingRecord ? pathname.slice(0, -"/create-record".length) : pathname,
                 },
             ]
@@ -152,11 +169,17 @@ export default function ConsoleLayout({
 
     return (
         <I18nProvider locale="en" messages={[messages]}>
-            <GlobalNavigation account={user.display_name} onLogout={handleLogout} />
+            <title>{breadcrumbItems.at(-1)?.text + (creatingRecord ? " | " + zoneName : "") + " | Route 53 Demo"}</title>
+            <GlobalNavigation account={user.display_name} navigate={navigate} onLogout={() => leave(handleLogout)} />
             <AppLayout
                 headerSelector="#console-header"
                 navigationWidth={240}
-                toolsHide
+                ref={layout}
+                footerSelector="#console-footer"
+                toolsHide={!!closeEditor}
+                toolsOpen={!!help && !closeEditor}
+                tools={<ConsoleHelp topic={help ?? "zones"} />}
+                onToolsChange={({ detail }) => setHelp(detail.open ? (creatingRecord ? "types" : "zones") : null)}
                 splitPanelOpen={!!closeEditor}
                 splitPanelPreferences={{ position: "side" }}
                 splitPanelSize={panelSize}
@@ -180,7 +203,7 @@ export default function ConsoleLayout({
                         onFollow={(event) => {
                             if (!event.detail.external) {
                                 event.preventDefault();
-                                router.push(event.detail.href);
+                                navigate(event.detail.href);
                             }
                         }}
                     />
@@ -190,7 +213,7 @@ export default function ConsoleLayout({
                         items={breadcrumbItems}
                         onFollow={(event) => {
                             event.preventDefault();
-                            router.push(event.detail.href);
+                            navigate(event.detail.href);
                         }}
                         ariaLabel="Breadcrumbs"
                     />
@@ -199,13 +222,13 @@ export default function ConsoleLayout({
                     error ? (
                         <Alert
                             type="error"
-                            dismissible
+                            dismissible dismissAriaLabel="Dismiss error"
                             onDismiss={() => setError("")}
                         >
                             {error}
                         </Alert>
                     ) : notice?.path === pathname ? (
-                        <Alert type="success" dismissible onDismiss={() => setNotice(null)}>
+                        <Alert type="success" dismissible dismissAriaLabel="Dismiss success" onDismiss={() => setNotice(null)}>
                             {notice.message}
                         </Alert>
                     ) : undefined
@@ -214,18 +237,40 @@ export default function ConsoleLayout({
                     <ZoneNoticeContext.Provider value={setNotice}>
                         <ZoneLabelContext.Provider value={setZone}>
                             <RecordEditorContext.Provider value={{ target, setClose }}>
-                                {children}
+                                <DraftContext.Provider value={{ setDirty, leave }}>
+                                    <HelpContext.Provider value={closeEditor ? null : topic => {
+                                        setHelp(topic);
+                                        requestAnimationFrame(() => layout.current?.focusToolsClose());
+                                    }}>
+                                        {children}
+                                    </HelpContext.Provider>
+                                </DraftContext.Provider>
                             </RecordEditorContext.Provider>
                         </ZoneLabelContext.Provider>
                     </ZoneNoticeContext.Provider>
                 }
                 ariaLabels={{
+                    tools: "Contextual help",
+                    toolsToggle: "Open help",
+                    toolsClose: "Close help",
                     navigation: "Navigation",
                     navigationToggle: "Open navigation",
                     navigationClose: "Close navigation",
                     notifications: "Notifications",
                 }}
             />
+            <div id="console-footer"><ConsoleFooter /></div>
+            <Modal visible={!!pending} header="Discard unsaved changes?" closeAriaLabel="Close"
+                onDismiss={() => setPending(null)}
+                footer={<SpaceBetween direction="horizontal" size="xs" alignItems="end">
+                    <Button variant="link" onClick={() => setPending(null)}>Keep editing</Button>
+                    <Button variant="primary" onClick={() => {
+                        setPending(null);
+                        pending?.();
+                    }}>Discard changes</Button>
+                </SpaceBetween>}>
+                Leaving this form will discard your changes.
+            </Modal>
         </I18nProvider>
     );
 }

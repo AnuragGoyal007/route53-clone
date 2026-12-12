@@ -1,6 +1,6 @@
 "use client";
 
-import { ZoneNoticeContext, ZoneLabelContext } from "@/components/ConsoleLayout";
+import { RecordEditorContext, ZoneNoticeContext, ZoneLabelContext } from "@/components/ConsoleLayout";
 import { useContext, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
@@ -9,11 +9,11 @@ import ContentLayout from "@cloudscape-design/components/content-layout";
 import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
 import KeyValuePairs from "@cloudscape-design/components/key-value-pairs";
-import Link from "@cloudscape-design/components/link";
+import { DraftContext } from "@/components/useUnsavedChanges";
+import { Info } from "@/components/ConsoleHelp";
 import Tabs from "@cloudscape-design/components/tabs";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import ZoneDialog from "@/components/ZoneDialog";
-import { zoneGuide } from "@/lib/navigation";
 import Spinner from "@cloudscape-design/components/spinner";
 import Alert from "@cloudscape-design/components/alert";
 import Button from "@cloudscape-design/components/button";
@@ -35,6 +35,9 @@ function ZoneDetails({ zoneId }: { zoneId: string }) {
     const notify = useContext(ZoneNoticeContext);
     const setZoneLabel = useContext(ZoneLabelContext);
     const router = useRouter();
+    const { target } = useContext(RecordEditorContext);
+    const { leave } = useContext(DraftContext);
+    const [tab, setTab] = useState("records");
 
     const [zone, setZone] = useState<HostedZone | null>(null);
     const [loading, setLoading] = useState(true);
@@ -82,7 +85,7 @@ function ZoneDetails({ zoneId }: { zoneId: string }) {
     }, [zoneId, router, setZoneLabel]);
 
     if (loading) {
-        return <Spinner size="large" />;
+        return <span role="status"><Spinner /> Loading hosted zone…</span>;
     }
 
     if (error || !zone) {
@@ -106,13 +109,13 @@ function ZoneDetails({ zoneId }: { zoneId: string }) {
         <ContentLayout header={
             <Header
                 variant="h1"
-                info={<Link variant="info" href={zoneGuide} external>Info</Link>}
+                info={<Info topic="zones" />}
                 description={zone.zone_type + " hosted zone"}
                 actions={
                     <SpaceBetween direction="horizontal" size="xs">
-                        <Button onClick={() => router.push("/hosted-zones")}>Back to hosted zones</Button>
+                        <Button onClick={() => leave(() => router.push("/hosted-zones"))}>Back to hosted zones</Button>
                         <Button onClick={() => setDialog("edit")}>Edit hosted zone</Button>
-                        <Button onClick={() => setDialog("delete")}>Delete hosted zone</Button>
+                        <Button disabled={!!target} disabledReason="Close the record editor first" onClick={() => setDialog("delete")}>Delete hosted zone</Button>
                     </SpaceBetween>
                 }
             >
@@ -123,18 +126,18 @@ function ZoneDetails({ zoneId }: { zoneId: string }) {
                 <ExpandableSection variant="container" headerText="Hosted zone details" defaultExpanded>
                     <KeyValuePairs columns={3} items={[
                         { label: "Hosted zone name", value: zone.domain_name },
-                        { label: "Type", value: zone.zone_type },
+                        { label: "Type", info: <Info topic="visibility" />, value: zone.zone_type },
                         { label: "Record count", value: String(zone.record_count) },
                         { label: "Hosted zone ID", value: <CopyValue value={zone.id} label="hosted zone ID" /> },
                         { label: "Description", value: zone.description || "–" },
-                        { label: "Name servers", value: nameservers === null
+                        { label: "Name servers", info: <Info topic="servers" />, value: nameservers === null
                             ? "Waiting for records"
                             : nameservers.length ? nameservers.map(server => (
                                 <div key={server}><CopyValue value={server} label={server} /></div>
                             )) : "No NS record at the zone root" },
                     ]} />
                 </ExpandableSection>
-                <Tabs tabs={[
+                <Tabs activeTabId={tab} onChange={({ detail }) => leave(() => setTab(detail.activeTabId))} tabs={[
                     {
                         id: "records",
                         label: "Records",

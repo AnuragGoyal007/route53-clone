@@ -10,7 +10,8 @@ import ContentLayout from "@cloudscape-design/components/content-layout";
 import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import Form from "@cloudscape-design/components/form";
 import Header from "@cloudscape-design/components/header";
-import Link from "@cloudscape-design/components/link";
+import { useUnsavedChanges } from "@/components/useUnsavedChanges";
+import { Info } from "@/components/ConsoleHelp";
 import Modal from "@cloudscape-design/components/modal";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import Spinner from "@cloudscape-design/components/spinner";
@@ -55,15 +56,7 @@ function CreateRecord({ zoneId }: { zoneId: string }) {
         return () => { active = false; };
     }, [zoneId, setZoneLabel, router]);
 
-    useEffect(() => {
-        if (!dirty || busy) return;
-        function warn(event: BeforeUnloadEvent) {
-            event.preventDefault();
-            event.returnValue = true;
-        }
-        window.addEventListener("beforeunload", warn);
-        return () => window.removeEventListener("beforeunload", warn);
-    }, [dirty, busy]);
+    useUnsavedChanges(Boolean(dirty) && !busy);
 
     async function submit(event: FormEvent) {
         event.preventDefault();
@@ -106,7 +99,7 @@ function CreateRecord({ zoneId }: { zoneId: string }) {
             </SpaceBetween>
         );
     }
-    if (!zone) return <Spinner size="large" />;
+    if (!zone) return <span role="status"><Spinner /> Loading hosted zone…</span>;
 
     return (
         <ContentLayout header={<Header variant="h1">Create record</Header>}>
@@ -122,7 +115,7 @@ function CreateRecord({ zoneId }: { zoneId: string }) {
                 }>
                     <Container header={
                         <Header variant="h2" info={
-                            <Link variant="info" external href="https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resource-record-sets-creating.html">Info</Link>
+                            <Info topic="types" />
                         }>Quick create record</Header>
                     }>
                         <ExpandableSection headerText="Record 1" expanded={expanded}

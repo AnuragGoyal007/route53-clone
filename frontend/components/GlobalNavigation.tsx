@@ -15,7 +15,8 @@ const pages = Object.entries(pageNames).map(([section, label]) => ({
     href: "/" + section,
 }));
 
-export default function GlobalNavigation({ account, onLogout }: {
+export default function GlobalNavigation({ account, onLogout, navigate }: {
+    navigate: (href: string) => void;
     account: string;
     onLogout: () => void;
 }) {
@@ -57,7 +58,7 @@ export default function GlobalNavigation({ account, onLogout }: {
                     href: "/hosted-zones",
                     onFollow: event => {
                         event.preventDefault();
-                        router.push("/hosted-zones");
+                        navigate("/hosted-zones");
                     },
                 }}
                 search={
@@ -65,7 +66,7 @@ export default function GlobalNavigation({ account, onLogout }: {
                         <ButtonDropdown
                             iconName="grid-view"
                             items={pages.map(page => ({ id: page.href, text: page.label }))}
-                            onItemClick={({ detail }) => router.push(detail.id)}
+                            onItemClick={({ detail }) => navigate(detail.id)}
                             expandToViewport
                         >
                             Services
@@ -82,7 +83,7 @@ export default function GlobalNavigation({ account, onLogout }: {
                                 onSelect={({ detail }) => {
                                     const selected = detail.selectedOption;
                                     if (selected && "href" in selected && typeof selected.href === "string") {
-                                        router.push(selected.href);
+                                        navigate(selected.href);
                                         setQuery("");
                                     }
                                 }}
