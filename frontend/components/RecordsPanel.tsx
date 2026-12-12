@@ -44,36 +44,13 @@ import {
     ApiError,
     type DNSRecord,
     type RecordType,
-    type DNSRecordCreate,
 } from "@/lib/api";
 
+import { prepareRecord, recordTypes, valueExamples, ttlPresets } from "@/lib/recordForm";
+import { zonePath } from "@/lib/hostedZone";
 import { editableRecordName, recordUpdateFromForm } from "@/lib/recordEditor";
 
 const emptyQuery: PropertyFilterProps.Query = { tokens: [], operation: "and" };
-
-const recordTypes = [
-    { label: "A – IPv4 address", value: "A" },
-    { label: "AAAA – IPv6 address", value: "AAAA" },
-    { label: "CNAME – Canonical name", value: "CNAME" },
-    { label: "TXT – Text record", value: "TXT" },
-    { label: "MX – Mail exchange", value: "MX" },
-    { label: "NS – Name server", value: "NS" },
-    { label: "PTR – Pointer", value: "PTR" },
-    { label: "SRV – Service locator", value: "SRV" },
-    { label: "CAA – Certificate authority", value: "CAA" },
-];
-
-const valueExamples: Record<RecordType, string> = {
-    A: "192.0.2.10",
-    AAAA: "2001:db8::1",
-    CNAME: "example.com.",
-    TXT: "v=spf1 -all",
-    MX: "10 mail.example.com.",
-    NS: "ns1.example.com.",
-    PTR: "host.example.com.",
-    SRV: "10 5 5060 sip.example.com.",
-    CAA: '0 issue "letsencrypt.org"',
-};
 
 function recordColumns(wrap: boolean): TableProps.ColumnDefinition<DNSRecord>[] {
     function copy(text: string, label: string) {
@@ -155,7 +132,7 @@ export default function RecordsPanel({
     const [descending, setDescending] = useState(false);
 
     const [dialog, setDialog] = useState<
-        "create" | "edit" | "delete" | null
+        "edit" | "delete" | null
     >(null);
 
     const [recordName, setRecordName] = useState("");
@@ -256,14 +233,8 @@ export default function RecordsPanel({
         resetPage();
     }
 
-    // Create record form
     function openCreate() {
-        setRecordName("");
-        setRecordType("A");
-        setRecordValues("");
-        setTtl("300");
-        setDialogError("");
-        setDialog("create");
+        router.push(zonePath(zoneId) + "/create-record");
     }
 
     // Edit record form
@@ -318,68 +289,26 @@ export default function RecordsPanel({
         );
     }
 
-    // Create or update a DNS record
     async function saveRecord() {
+        if (dialog !== "edit" || !selectedRecord || selectedRecord.is_protected) return;
+        const { errors, payload } = prepareRecord({
+            name: recordName, type: recordType, values: recordValues, ttl,
+        });
+        const message = Object.values(errors)[0];
+        if (message) {
+            setDialogError(message);
+            return;
+        }
+
         setDialogError("");
-
-        const values = recordValues
-            .split(/\r?\n/)
-            .map((value) => value.trim())
-            .filter(Boolean);
-
-        const ttlValue = Number(ttl);
-
-        if (values.length === 0) {
-            setDialogError("Enter at least one record value.");
-            return;
-        }
-
-        if (
-            !ttl.trim() ||
-            !Number.isInteger(ttlValue) ||
-            ttlValue < 0 ||
-            ttlValue > 2147483647
-        ) {
-            setDialogError(
-                "TTL must be a whole number between 0 and 2147483647."
-            );
-            return;
-        }
-
-        const payload: DNSRecordCreate = {
-            name: recordName.trim(),
-            type: recordType,
-            values,
-            ttl: ttlValue,
-        };
-
         setBusy(true);
         setSuccess("");
-
         try {
-            if (dialog === "create") {
-                const created = await recordsApi.create(
-                    zoneId,
-                    payload
-                );
-
-                setSuccess(
-                    `Record ${created.name} (${created.type}) was created successfully.`
-                );
-            } else if (
-                dialog === "edit" &&
-                selectedRecord
-            ) {
-                const updated = await recordsApi.update(
-                    selectedRecord.id,
-                    recordUpdateFromForm(payload, selectedRecord.name, zoneName)
-                );
-
-                setSuccess(
-                    `Record ${updated.name} (${updated.type}) was updated successfully.`
-                );
-            }
-
+            const updated = await recordsApi.update(
+                selectedRecord.id,
+                recordUpdateFromForm(payload, selectedRecord.name, zoneName)
+            );
+            setSuccess(`Record ${updated.name} (${updated.type}) was updated successfully.`);
             setDialog(null);
             setPage(1);
 
@@ -720,20 +649,12 @@ export default function RecordsPanel({
                 </Container>
             )}
 
-            {/* Create and edit record modal */}
+            {/* Edit record modal */}
             <Modal
-                visible={
-                    dialog === "create" ||
-                    dialog === "edit"
-                }
+                visible={dialog === "edit"}
                 onDismiss={closeDialog}
                 size="large"
-                header={
-                    dialog === "edit"
-                        ? "Edit record"
-                        : "Quick create record"
-                }
-
+                header="Edit record"
                 footer={
                     <Box float="right">
                         <SpaceBetween
@@ -754,9 +675,7 @@ export default function RecordsPanel({
                                 disabled={!recordValues.trim()}
                                 onClick={() => void saveRecord()}
                             >
-                                {dialog === "edit"
-                                    ? "Save changes"
-                                    : "Create records"}
+                                Save changes
                             </Button>
                         </SpaceBetween>
                     </Box>
@@ -846,7 +765,7 @@ export default function RecordsPanel({
                                 direction="horizontal"
                                 size="xs"
                             >
-                                {[60, 300, 3600, 86400].map((seconds) => (
+                                {ttlPresets.map(({ seconds }) => (
                                     <Button
                                         key={seconds}
                                         disabled={busy}

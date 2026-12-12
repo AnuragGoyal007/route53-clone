@@ -117,6 +117,7 @@ export default function ConsoleLayout({
         section === "hosted-zones" &&
         pathname.split("/").filter(Boolean).length > 1;
 
+    const creatingRecord = isZoneDetails && pathname.endsWith("/create-record");
     const breadcrumbItems = [
         {
             text: "Route 53",
@@ -132,10 +133,11 @@ export default function ConsoleLayout({
                     text: pathname === "/hosted-zones/create"
                         ? "Create hosted zone"
                         : zone?.id === pathname.split("/")[2] ? zone.domain_name : "Hosted zone",
-                    href: pathname,
+                    href: creatingRecord ? pathname.slice(0, -"/create-record".length) : pathname,
                 },
             ]
             : []),
+        ...(creatingRecord ? [{ text: "Create record", href: pathname }] : []),
     ];
 
     return (
