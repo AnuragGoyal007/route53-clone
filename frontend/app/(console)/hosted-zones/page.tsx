@@ -3,6 +3,7 @@
 import {
     useCallback,
     useEffect,
+    useRef,
     useState,
 } from "react";
 
@@ -18,7 +19,8 @@ import Table, {
 import Header from "@cloudscape-design/components/header";
 import Button from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import PropertyFilter from "@cloudscape-design/components/property-filter";
+import { useTableShortcuts } from "@/components/useKeyboardShortcuts";
+import PropertyFilter, { type PropertyFilterProps } from "@cloudscape-design/components/property-filter";
 import CollectionPreferences, { type CollectionPreferencesProps } from "@cloudscape-design/components/collection-preferences";
 import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
 import Icon from "@cloudscape-design/components/icon";
@@ -242,6 +244,20 @@ export default function HostedZonesPage() {
         router.push("/hosted-zones/create");
     }
 
+    const filterRef = useRef<PropertyFilterProps.Ref>(null);
+    const canEdit = selectedItems.length === 1 && visibleZones.includes(selectedZone) && !busy && !loading;
+    function openEdit() {
+        if (canEdit) setDialog("edit");
+    }
+
+    useTableShortcuts({
+        busy: busy || loading || !!dialog,
+        create: openCreate,
+        edit: canEdit ? openEdit : undefined,
+        refresh: loadZones,
+        search: () => filterRef.current?.focus(),
+    });
+
     async function exportZones() {
         setBusy(true);
         setError("");
@@ -401,8 +417,8 @@ export default function HostedZonesPage() {
                                 </Button>
 
                                 <Button
-                                    disabled={!selectedZone || busy}
-                                    onClick={() => setDialog("edit")}
+                                    disabled={!canEdit}
+                                    onClick={openEdit}
                                 >
                                     Edit
                                 </Button>
@@ -439,6 +455,7 @@ export default function HostedZonesPage() {
                 filter={
                     <PropertyFilter
                         {...propertyFilterProps}
+                        ref={filterRef}
                         filteringPlaceholder="Find hosted zones"
                         countText={filteredZones.length === 1 ? "1 match" : `${filteredZones.length} matches`}
                         onChange={event => {

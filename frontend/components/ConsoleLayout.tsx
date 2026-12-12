@@ -8,6 +8,8 @@ import Modal from "@cloudscape-design/components/modal";
 import { ConsoleHelp, ConsoleFooter, HelpContext, type Topic } from "./ConsoleHelp";
 import { DraftContext } from "./useUnsavedChanges";
 import AppLayout, { type AppLayoutProps } from "@cloudscape-design/components/app-layout";
+import KeyboardShortcutsModal from "./KeyboardShortcutsModal";
+import { ShortcutContext, useKeyboardShortcuts } from "./useKeyboardShortcuts";
 import GlobalNavigation from "./GlobalNavigation";
 import { I18nProvider } from "@cloudscape-design/components/i18n";
 import messages from "@cloudscape-design/components/i18n/messages/all.en";
@@ -95,6 +97,12 @@ export default function ConsoleLayout({
         };
     }, [router]);
 
+    const [shortcutsOpen, setShortcutsOpen] = useState(false);
+    const [shortcutsEnabled, setShortcutsEnabled] = useState(true);
+    const registerShortcuts = useKeyboardShortcuts(
+        !!user && !pending && !shortcutsOpen, shortcutsEnabled, dirty, () => setShortcutsOpen(true)
+    );
+
     async function handleLogout() {
         try {
             await authApi.logout();
@@ -170,7 +178,10 @@ export default function ConsoleLayout({
     return (
         <I18nProvider locale="en" messages={[messages]}>
             <title>{breadcrumbItems.at(-1)?.text + (creatingRecord ? " | " + zoneName : "") + " | Route 53 Demo"}</title>
-            <GlobalNavigation account={user.display_name} navigate={navigate} onLogout={() => leave(handleLogout)} />
+            <GlobalNavigation account={user.display_name} navigate={navigate} onLogout={() => leave(handleLogout)}
+                onShortcuts={() => requestAnimationFrame(() => setShortcutsOpen(true))} />
+            <KeyboardShortcutsModal visible={shortcutsOpen} enabled={shortcutsEnabled}
+                onChange={setShortcutsEnabled} onDismiss={() => setShortcutsOpen(false)} />
             <AppLayout
                 headerSelector="#console-header"
                 navigationWidth={240}
@@ -242,7 +253,9 @@ export default function ConsoleLayout({
                                         setHelp(topic);
                                         requestAnimationFrame(() => layout.current?.focusToolsClose());
                                     }}>
-                                        {children}
+                                        <ShortcutContext.Provider value={registerShortcuts}>
+                                            {children}
+                                        </ShortcutContext.Provider>
                                     </HelpContext.Provider>
                                 </DraftContext.Provider>
                             </RecordEditorContext.Provider>

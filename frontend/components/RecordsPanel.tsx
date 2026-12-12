@@ -50,7 +50,8 @@ import {
 
 import { prepareRecord, recordTypes, type RecordDraft, type RecordErrors } from "@/lib/recordForm";
 import { zonePath } from "@/lib/hostedZone";
-import { draftForRecord, hasDraftChanges, recordUpdateFromForm } from "@/lib/recordEditor";
+import { useTableShortcuts } from "./useKeyboardShortcuts";
+import { canEditRecord, draftForRecord, hasDraftChanges, recordUpdateFromForm } from "@/lib/recordEditor";
 
 const emptyQuery: PropertyFilterProps.Query = { tokens: [], operation: "and" };
 
@@ -255,7 +256,7 @@ export default function RecordsPanel({
         }
         setEditor(null);
         action();
-    }, [busy, dirty]);
+    }, [busy, dirty, setPendingAction, setEditor]);
 
     function filterRecords(next: PropertyFilterProps.Query) {
         leaveEditor(() => {
@@ -269,6 +270,17 @@ export default function RecordsPanel({
     }, [leaveEditor]);
 
     const editing = !!editor;
+    const filterRef = useRef<PropertyFilterProps.Ref>(null);
+    const canEdit = !editing && !loading && !busy && canEditRecord(selectedRecord);
+    useTableShortcuts({
+        busy: busy || loading || deleteOpen || importOpen || !!pendingAction,
+        create: openCreate,
+        edit: canEdit ? openEdit : undefined,
+        refresh: loadRecords,
+        search: () => filterRef.current?.focus(),
+        closeEditor: editing ? cancelEdit : undefined,
+    });
+
     useEffect(() => {
         if (!editing) return;
         setClose(() => cancelEdit);
@@ -504,11 +516,7 @@ export default function RecordsPanel({
                                 />
 
                                 <Button
-                                    disabled={
-                                        editing || !selectedRecord || selectedRecord.type === "SOA" ||
-                                        selectedRecord.is_protected ||
-                                        busy
-                                    }
+                                    disabled={!canEdit}
                                     ref={editButton}
                                     onClick={openEdit}
                                 >
@@ -559,6 +567,7 @@ export default function RecordsPanel({
 
                 filter={
                     <PropertyFilter
+                        ref={filterRef}
                         query={query}
                         filteringProperties={properties}
                         filteringOptions={filteringOptions}

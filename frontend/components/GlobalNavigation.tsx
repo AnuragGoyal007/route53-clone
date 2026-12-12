@@ -15,8 +15,9 @@ const pages = Object.entries(pageNames).map(([section, label]) => ({
     href: "/" + section,
 }));
 
-export default function GlobalNavigation({ account, onLogout, navigate }: {
+export default function GlobalNavigation({ account, onLogout, navigate, onShortcuts }: {
     navigate: (href: string) => void;
+    onShortcuts: () => void;
     account: string;
     onLogout: () => void;
 }) {
@@ -111,8 +112,14 @@ export default function GlobalNavigation({ account, onLogout, navigate }: {
                     },
                     {
                         type: "menu-dropdown", iconName: "settings", ariaLabel: "Settings",
-                        items: [{ id: "theme", text: "Toggle light/dark mode" }],
-                        onItemClick: toggleThemeMode,
+                        items: [
+                            { id: "theme", text: "Toggle light/dark mode" },
+                            { id: "shortcuts", text: "Keyboard shortcuts" },
+                        ],
+                        onItemClick: ({ detail }) => {
+                            if (detail.id === "shortcuts") onShortcuts();
+                            else toggleThemeMode();
+                        },
                     },
                     {
                         type: "menu-dropdown", text: "Global",

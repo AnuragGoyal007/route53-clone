@@ -8,8 +8,12 @@ export function editableRecordName(name: string, zone: string): string {
     return name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
 }
 
+export function canEditRecord(record: DNSRecord | undefined): record is DNSRecord & { type: RecordDraft["type"] } {
+    return !!record && !record.is_protected && record.type !== "SOA";
+}
+
 export function draftForRecord(record: DNSRecord, zone: string): RecordDraft | null {
-    if (record.is_protected || record.type === "SOA") return null;
+    if (!canEditRecord(record)) return null;
     return {
         name: editableRecordName(record.name, zone),
         type: record.type,
